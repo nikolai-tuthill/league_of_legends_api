@@ -12,9 +12,11 @@ async def today_schedule():
 
 @router.get("/debug/game-raw/{game_id}")
 async def debug_game_raw(game_id: str):
-    """Returns raw getGames response to inspect player/stat field names."""
     try:
-        return await _get(f"{ESPORTS_BASE}/getGames", {"hl": "en-US", "id": game_id})
+        import httpx
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.get(f"https://feed.lolesports.com/livestats/v1/window/{game_id}")
+        return r.json()
     except Exception as e:
         raise HTTPException(status_code=502, detail=str(e))
 
