@@ -50,7 +50,7 @@ async def get_today_matches() -> list[dict]:
                     continue
                 strategy = match.get("strategy", {})
                 results.append({
-                    "event_id": event.get("id", ""),
+                    "event_id": match.get("id", ""),
                     "league": league_name,
                     "start_time": start,
                     "state": event.get("state", "unstarted"),
