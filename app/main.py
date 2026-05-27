@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from app.core.riot_client import RiotAPIError
-from app.routers import players, matches, live
+from app.routers import players, matches, live, esports, scoreboard
 
 app = FastAPI(
     title="League of Legends Esports API",
@@ -18,6 +18,8 @@ async def riot_api_error_handler(request: Request, exc: RiotAPIError) -> JSONRes
 app.include_router(players.router, prefix="/players", tags=["players"])
 app.include_router(matches.router, prefix="/matches", tags=["matches"])
 app.include_router(live.router, prefix="/live", tags=["live"])
+app.include_router(esports.router, prefix="/esports", tags=["esports"])
+app.include_router(scoreboard.router, tags=["scoreboard"])
 
 
 @app.get("/health", tags=["health"])
