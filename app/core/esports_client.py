@@ -1,8 +1,9 @@
 import httpx
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 ESPORTS_API_KEY = "0TvQnueqKa5mxJntVWt0w4LpLfEkrV1Ta8rQBb9Z"
 ESPORTS_BASE = "https://esports-api.lolesports.com/persisted/gw"
+LIVESTATS_BASE = "https://feed.lolesports.com/livestats/v1"
 
 LEAGUES: dict[str, str] = {
     "LCS":          "98767991299243165",
@@ -30,6 +31,122 @@ async def _get(url: str, params: dict | None = None) -> dict:
         response = await client.get(url, headers=headers, params=params or {})
     response.raise_for_status()
     return response.json()
+
+
+async def _get_window(game_id: str, starting_time: str | None = None) -> dict:
+    params = {"startingTime": starting_time} if starting_time else {}
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.get(f"{LIVESTATS_BASE}/window/{game_id}", params=params)
+    r.raise_for_status()
+    return r.json()
+
+
+def _calc_game_end_time(vods: list[dict]) -> str | None:
+    """Return ISO timestamp ~2 min before game end, calculated from VOD timing."""
+    for vod in vods:
+        first_frame = vod.get("firstFrameTime")
+        end_millis = vod.get("endMillis")
+        if first_frame and end_millis is not None:
+            try:
+                dt = datetime.fromisoformat(first_frame.replace("Z", "+00:00"))
+                game_end = dt + timedelta(milliseconds=end_millis) - timedelta(minutes=2)
+                return game_end.strftime("%Y-%m-%dT%H:%M:%SZ")
+            except Exception:
+                continue
+    return None
+
+
+def _sort_players(players: list[dict]) -> list[dict]:
+    return sorted(players, key=lambda p: ROLE_ORDER.get(p.get("role", "").lower(), 5))
+
+
+def _aggregate_players(games: list[dict]) -> list[dict]:
+    team_map: dict[str, dict] = {}
+    for g in games:
+        for team in g.get("teams", []):
+            code = team["code"]
+            if code not in team_map:
+                team_map[code] = {"name": team["name"], "code": code, "win": False, "players": {}}
+            for p in team.get("players", []):
+                key = p["name"]
+                if key not in team_map[code]["players"]:
+                    team_map[code]["players"][key] = {
+                        "name": p["name"], "champion": p["champion"],
+                        "role": p["role"], "kills": 0, "deaths": 0, "assists": 0,
+                    }
+                team_map[code]["players"][key]["kills"] += p["kills"]
+                team_map[code]["players"][key]["deaths"] += p["deaths"]
+                team_map[code]["players"][key]["assists"] += p["assists"]
+
+    result = []
+    for team in team_map.values():
+        players = _sort_players(list(team["players"].values()))
+        result.append({"name": team["name"], "code": team["code"], "win": False, "players": players})
+    return result
+
+
+async def _get_game_stats(game_id: str, vods: list[dict], teams_by_id: dict) -> dict:
+    """Fetch player names/champions from metadata and final KDA from last frame."""
+    # First call: get gameMetadata (player names, champions, roles)
+    window = await _get_window(game_id)
+    metadata = window.get("gameMetadata", {})
+
+    # Build participantId → player info map
+    participant_info: dict[int, dict] = {}
+    blue_team_id = metadata.get("blueTeamMetadata", {}).get("esportsTeamId", "")
+    red_team_id = metadata.get("redTeamMetadata", {}).get("esportsTeamId", "")
+
+    for side_key, team_id in (("blueTeamMetadata", blue_team_id), ("redTeamMetadata", red_team_id)):
+        for p in metadata.get(side_key, {}).get("participantMetadata", []):
+            participant_info[p["participantId"]] = {
+                "name": p.get("summonerName", ""),
+                "champion": p.get("championId", ""),
+                "role": p.get("role", "").lower(),
+                "team_id": team_id,
+                "kills": 0, "deaths": 0, "assists": 0,
+            }
+
+    # Second call: get final frame KDA using end-of-game timestamp
+    end_time = _calc_game_end_time(vods)
+    if end_time:
+        try:
+            final_window = await _get_window(game_id, end_time)
+            frames = final_window.get("frames", [])
+        except Exception:
+            frames = window.get("frames", [])
+    else:
+        frames = window.get("frames", [])
+
+    # Use last frame for KDA
+    if frames:
+        last_frame = frames[-1]
+        for side in ("blueTeam", "redTeam"):
+            for p in last_frame.get(side, {}).get("participants", []):
+                pid = p["participantId"]
+                if pid in participant_info:
+                    participant_info[pid]["kills"] = p.get("kills", 0)
+                    participant_info[pid]["deaths"] = p.get("deaths", 0)
+                    participant_info[pid]["assists"] = p.get("assists", 0)
+
+    # Group into teams
+    team_players: dict[str, list] = {blue_team_id: [], red_team_id: []}
+    for p in participant_info.values():
+        tid = p.pop("team_id")
+        if tid in team_players:
+            team_players[tid].append(p)
+
+    teams_out = []
+    for team_id, players in team_players.items():
+        info = teams_by_id.get(team_id, {"name": team_id, "code": "???"})
+        teams_out.append({
+            "name": info["name"],
+            "code": info["code"],
+            "side": "blue" if team_id == blue_team_id else "red",
+            "win": False,
+            "players": _sort_players(players),
+        })
+
+    return teams_out
 
 
 async def get_today_matches() -> list[dict]:
@@ -73,72 +190,6 @@ async def get_today_matches() -> list[dict]:
     return results
 
 
-def _player_stat(p: dict, field: str, *fallbacks: str) -> int:
-    for key in (field, *fallbacks):
-        v = p.get(key)
-        if v is not None:
-            return int(v)
-    return 0
-
-
-def _player_name(p: dict) -> str:
-    return p.get("summonerName") or p.get("name") or p.get("inGameName") or ""
-
-
-def _player_champion(p: dict) -> str:
-    champ = p.get("championId") or p.get("champion") or ""
-    if isinstance(champ, dict):
-        return champ.get("name", "")
-    return str(champ)
-
-
-def _player_role(p: dict) -> str:
-    return (p.get("role") or p.get("position") or "").lower()
-
-
-def _sort_players(players: list[dict]) -> list[dict]:
-    return sorted(players, key=lambda p: ROLE_ORDER.get(p.get("role", "").lower(), 5))
-
-
-def _parse_team_players(team: dict) -> list[dict]:
-    players = []
-    for p in team.get("players", []):
-        players.append({
-            "name": _player_name(p),
-            "champion": _player_champion(p),
-            "role": _player_role(p),
-            "kills": _player_stat(p, "kills", "totalKills"),
-            "deaths": _player_stat(p, "deaths", "totalDeaths"),
-            "assists": _player_stat(p, "assists", "totalAssists"),
-        })
-    return _sort_players(players)
-
-
-def _aggregate_players(games: list[dict]) -> list[dict]:
-    team_map: dict[str, dict] = {}
-    for g in games:
-        for team in g.get("teams", []):
-            code = team["code"]
-            if code not in team_map:
-                team_map[code] = {"name": team["name"], "code": code, "win": False, "players": {}}
-            for p in team.get("players", []):
-                key = p["name"]
-                if key not in team_map[code]["players"]:
-                    team_map[code]["players"][key] = {
-                        "name": p["name"], "champion": p["champion"],
-                        "role": p["role"], "kills": 0, "deaths": 0, "assists": 0,
-                    }
-                team_map[code]["players"][key]["kills"] += p["kills"]
-                team_map[code]["players"][key]["deaths"] += p["deaths"]
-                team_map[code]["players"][key]["assists"] += p["assists"]
-
-    result = []
-    for team in team_map.values():
-        players = _sort_players(list(team["players"].values()))
-        result.append({"name": team["name"], "code": team["code"], "win": False, "players": players})
-    return result
-
-
 async def get_box_score(event_id: str) -> dict:
     event_data = await _get(f"{ESPORTS_BASE}/getEventDetails", {"hl": "en-US", "id": event_id})
     event = event_data["data"]["event"]
@@ -155,28 +206,13 @@ async def get_box_score(event_id: str) -> dict:
             games_out.append({"number": number, "state": state, "teams": []})
             continue
 
-        game_data = await _get(f"{ESPORTS_BASE}/getGames", {"hl": "en-US", "id": game["id"]})
-        raw_games = game_data.get("data", {}).get("games", [])
-        if not raw_games:
-            games_out.append({"number": number, "state": "completed", "teams": [], "error": "no game data"})
-            continue
+        try:
+            teams_out = await _get_game_stats(game["id"], game.get("vods", []), teams_by_id)
+            games_out.append({"number": number, "state": "completed", "teams": teams_out})
+        except Exception as e:
+            games_out.append({"number": number, "state": "completed", "teams": [], "error": str(e)})
 
-        detail = raw_games[0]
-        teams_out = []
-        for team in detail.get("teams", []):
-            info = teams_by_id.get(team.get("id", ""), {})
-            outcome = team.get("result", {}).get("outcome", "") or team.get("outcome", "")
-            teams_out.append({
-                "name": info.get("name") or team.get("name", ""),
-                "code": info.get("code") or team.get("code", ""),
-                "side": team.get("side", ""),
-                "win": outcome == "win",
-                "players": _parse_team_players(team),
-            })
-
-        games_out.append({"number": number, "state": "completed", "teams": teams_out})
-
-    completed = [g for g in games_out if g["state"] == "completed" and g["teams"]]
+    completed = [g for g in games_out if g["state"] == "completed" and g.get("teams")]
     combined: dict[str, list] = {}
     if best_of >= 3 and len(completed) >= 2:
         combined["maps_1_2"] = _aggregate_players(completed[:2])
