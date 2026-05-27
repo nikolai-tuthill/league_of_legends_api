@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException
-from app.core.esports_client import get_today_matches, get_box_score
+from app.core.esports_client import get_today_matches, get_box_score, debug_event
 
 router = APIRouter()
 
@@ -7,6 +7,11 @@ router = APIRouter()
 @router.get("/schedule/today")
 async def today_schedule():
     return {"matches": await get_today_matches()}
+
+
+@router.get("/debug/event/{event_id}")
+async def debug_event_endpoint(event_id: str):
+    return await debug_event(event_id)
 
 
 @router.get("/event/{event_id}/boxscore")
