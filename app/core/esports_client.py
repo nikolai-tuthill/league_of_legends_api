@@ -281,3 +281,69 @@ async def get_box_score(event_id: str) -> dict:
         "games": games_out,
         "combined": combined,
     }
+
+
+async def debug_event(event_id: str) -> dict:
+    """Diagnostic: shows raw window data for each game in an event."""
+    try:
+        event_data = await _get(f"{ESPORTS_BASE}/getEventDetails", {"hl": "en-US", "id": event_id})
+    except Exception as e:
+        return {"error": f"getEventDetails failed: {e}"}
+
+    event = event_data.get("data", {}).get("event", {})
+    match = event.get("match", {})
+
+    out: dict = {
+        "event_start_time": event.get("startTime"),
+        "match_id": match.get("id"),
+        "games": [],
+    }
+
+    for game in sorted(match.get("games", []), key=lambda g: g.get("number", 0)):
+        entry: dict = {
+            "number": game.get("number"),
+            "id": game.get("id"),
+            "state": game.get("state"),
+        }
+        if game.get("state") not in ("completed", "inProgress"):
+            out["games"].append(entry)
+            continue
+
+        try:
+            w0 = await _get_window(game["id"])
+            f0 = w0.get("frames", [])
+            entry["initial"] = {
+                "frame_count": len(f0),
+                "first_ts": f0[0].get("rfc460Timestamp") if f0 else None,
+                "last_blue_kills": f0[-1].get("blueTeam", {}).get("totalKills") if f0 else None,
+                "last_red_kills": f0[-1].get("redTeam", {}).get("totalKills") if f0 else None,
+            }
+        except Exception as e:
+            entry["initial_error"] = str(e)
+            out["games"].append(entry)
+            continue
+
+        first_ts = f0[0].get("rfc460Timestamp") if f0 else None
+        if first_ts:
+            seeks: dict = {}
+            try:
+                dt = datetime.fromisoformat(first_ts.replace("Z", "+00:00"))
+                for offset in [20, 25, 30, 35, 40, 45, 60, 90]:
+                    end_time = (dt + timedelta(minutes=offset)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    try:
+                        sw = await _get_window(game["id"], end_time)
+                        sf = sw.get("frames", [])
+                        seeks[f"{offset}min"] = {
+                            "frames": len(sf),
+                            "blue_kills": sf[-1].get("blueTeam", {}).get("totalKills") if sf else None,
+                            "red_kills": sf[-1].get("redTeam", {}).get("totalKills") if sf else None,
+                        }
+                    except Exception as e:
+                        seeks[f"{offset}min"] = {"error": str(e)}
+            except Exception:
+                pass
+            entry["seeks"] = seeks
+
+        out["games"].append(entry)
+
+    return out
