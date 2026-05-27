@@ -13,21 +13,20 @@ LEAGUES: dict[str, str] = {
     "LFL":          "105266091639104326",
     "LCK CL":       "98767991332355509",
     "Prime League": "105266094998946936",
-    # LES = LVP SuperLiga (Liga Española) — verify this ID on Render if extra matches appear
     "LES":          "105266091542088696",
     "LCP":          "104366947889790212",
     "CBLoL":        "98767991332355510",
 }
 
 ROLE_ORDER: dict[str, int] = {
-    "top": 0, "jungle": 1, "mid": 2, "middle": 2,
-    "bot": 3, "adc": 3, "bottom": 3, "support": 4, "utility": 4,
+    "top": 0, "jungle": 1, "jng": 1, "mid": 2, "middle": 2,
+    "bot": 3, "adc": 3, "bottom": 3, "support": 4, "utility": 4, "sup": 4,
 }
 
 
 async def _get(url: str, params: dict | None = None) -> dict:
     headers = {"x-api-key": ESPORTS_API_KEY}
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=15) as client:
         response = await client.get(url, headers=headers, params=params or {})
     response.raise_for_status()
     return response.json()
@@ -74,15 +73,51 @@ async def get_today_matches() -> list[dict]:
     return results
 
 
+def _player_stat(p: dict, field: str, *fallbacks: str) -> int:
+    for key in (field, *fallbacks):
+        v = p.get(key)
+        if v is not None:
+            return int(v)
+    return 0
+
+
+def _player_name(p: dict) -> str:
+    return p.get("summonerName") or p.get("name") or p.get("inGameName") or ""
+
+
+def _player_champion(p: dict) -> str:
+    champ = p.get("championId") or p.get("champion") or ""
+    if isinstance(champ, dict):
+        return champ.get("name", "")
+    return str(champ)
+
+
+def _player_role(p: dict) -> str:
+    return (p.get("role") or p.get("position") or "").lower()
+
+
 def _sort_players(players: list[dict]) -> list[dict]:
     return sorted(players, key=lambda p: ROLE_ORDER.get(p.get("role", "").lower(), 5))
 
 
+def _parse_team_players(team: dict) -> list[dict]:
+    players = []
+    for p in team.get("players", []):
+        players.append({
+            "name": _player_name(p),
+            "champion": _player_champion(p),
+            "role": _player_role(p),
+            "kills": _player_stat(p, "kills", "totalKills"),
+            "deaths": _player_stat(p, "deaths", "totalDeaths"),
+            "assists": _player_stat(p, "assists", "totalAssists"),
+        })
+    return _sort_players(players)
+
+
 def _aggregate_players(games: list[dict]) -> list[dict]:
-    """Sum KDA for each player across a list of game team dicts."""
     team_map: dict[str, dict] = {}
-    for game in games:
-        for team in game.get("teams", []):
+    for g in games:
+        for team in g.get("teams", []):
             code = team["code"]
             if code not in team_map:
                 team_map[code] = {"name": team["name"], "code": code, "win": False, "players": {}}
@@ -113,37 +148,35 @@ async def get_box_score(event_id: str) -> dict:
 
     games_out = []
     for game in sorted(match.get("games", []), key=lambda g: g.get("number", 0)):
-        if game.get("state") != "completed":
-            games_out.append({"number": game.get("number", 0), "state": game.get("state", ""), "teams": []})
+        number = game.get("number", 0)
+        state = game.get("state", "unstarted")
+
+        if state != "completed":
+            games_out.append({"number": number, "state": state, "teams": []})
             continue
 
         game_data = await _get(f"{ESPORTS_BASE}/getGames", {"hl": "en-US", "id": game["id"]})
-        detail = game_data["data"]["games"][0]
+        raw_games = game_data.get("data", {}).get("games", [])
+        if not raw_games:
+            games_out.append({"number": number, "state": "completed", "teams": [], "error": "no game data"})
+            continue
 
+        detail = raw_games[0]
         teams_out = []
         for team in detail.get("teams", []):
             info = teams_by_id.get(team.get("id", ""), {})
-            players = []
-            for p in team.get("players", []):
-                players.append({
-                    "name": p.get("summonerName", p.get("name", "")),
-                    "champion": p.get("championId", p.get("champion", "")),
-                    "role": p.get("role", "").lower(),
-                    "kills": p.get("kills", 0),
-                    "deaths": p.get("deaths", 0),
-                    "assists": p.get("assists", 0),
-                })
+            outcome = team.get("result", {}).get("outcome", "") or team.get("outcome", "")
             teams_out.append({
-                "name": info.get("name", team.get("name", "")),
-                "code": info.get("code", team.get("code", "")),
+                "name": info.get("name") or team.get("name", ""),
+                "code": info.get("code") or team.get("code", ""),
                 "side": team.get("side", ""),
-                "win": team.get("result", {}).get("outcome", "") == "win",
-                "players": _sort_players(players),
+                "win": outcome == "win",
+                "players": _parse_team_players(team),
             })
 
-        games_out.append({"number": game.get("number", 0), "state": "completed", "teams": teams_out})
+        games_out.append({"number": number, "state": "completed", "teams": teams_out})
 
-    completed = [g for g in games_out if g["state"] == "completed"]
+    completed = [g for g in games_out if g["state"] == "completed" and g["teams"]]
     combined: dict[str, list] = {}
     if best_of >= 3 and len(completed) >= 2:
         combined["maps_1_2"] = _aggregate_players(completed[:2])
