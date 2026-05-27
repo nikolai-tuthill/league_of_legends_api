@@ -41,21 +41,6 @@ async def _get_window(game_id: str, starting_time: str | None = None) -> dict:
     return r.json()
 
 
-def _calc_game_end_time(vods: list[dict]) -> str | None:
-    """Return ISO timestamp ~2 min before game end, calculated from VOD timing."""
-    for vod in vods:
-        first_frame = vod.get("firstFrameTime")
-        end_millis = vod.get("endMillis")
-        if first_frame and end_millis is not None:
-            try:
-                dt = datetime.fromisoformat(first_frame.replace("Z", "+00:00"))
-                game_end = dt + timedelta(milliseconds=end_millis) - timedelta(minutes=2)
-                return game_end.strftime("%Y-%m-%dT%H:%M:%SZ")
-            except Exception:
-                continue
-    return None
-
-
 def _sort_players(players: list[dict]) -> list[dict]:
     return sorted(players, key=lambda p: ROLE_ORDER.get(p.get("role", "").lower(), 5))
 
@@ -66,7 +51,7 @@ def _aggregate_players(games: list[dict]) -> list[dict]:
         for team in g.get("teams", []):
             code = team["code"]
             if code not in team_map:
-                team_map[code] = {"name": team["name"], "code": code, "win": False, "players": {}}
+                team_map[code] = {"name": team["name"], "code": code, "win": None, "players": {}}
             for p in team.get("players", []):
                 key = p["name"]
                 if key not in team_map[code]["players"]:
@@ -81,21 +66,19 @@ def _aggregate_players(games: list[dict]) -> list[dict]:
     result = []
     for team in team_map.values():
         players = _sort_players(list(team["players"].values()))
-        result.append({"name": team["name"], "code": team["code"], "win": False, "players": players})
+        result.append({"name": team["name"], "code": team["code"], "win": None, "players": players})
     return result
 
 
-async def _get_game_stats(game_id: str, vods: list[dict], teams_by_id: dict) -> dict:
-    """Fetch player names/champions from metadata and final KDA from last frame."""
-    # First call: get gameMetadata (player names, champions, roles)
+async def _get_game_stats(game_id: str, teams_by_id: dict) -> list[dict]:
+    # First call: get gameMetadata (player names, champions, roles) + first frames
     window = await _get_window(game_id)
     metadata = window.get("gameMetadata", {})
 
-    # Build participantId → player info map
-    participant_info: dict[int, dict] = {}
     blue_team_id = metadata.get("blueTeamMetadata", {}).get("esportsTeamId", "")
     red_team_id = metadata.get("redTeamMetadata", {}).get("esportsTeamId", "")
 
+    participant_info: dict[int, dict] = {}
     for side_key, team_id in (("blueTeamMetadata", blue_team_id), ("redTeamMetadata", red_team_id)):
         for p in metadata.get(side_key, {}).get("participantMetadata", []):
             participant_info[p["participantId"]] = {
@@ -106,29 +89,45 @@ async def _get_game_stats(game_id: str, vods: list[dict], teams_by_id: dict) -> 
                 "kills": 0, "deaths": 0, "assists": 0,
             }
 
-    # Second call: get final frame KDA using end-of-game timestamp
-    end_time = _calc_game_end_time(vods)
+    # Second call: seek 45 min past first frame to land at/after game end
+    # This avoids VOD timing math — 45 min > any pro game, API returns last available frames
+    frames = window.get("frames", [])
+    end_time: str | None = None
+    if frames:
+        first_ts = frames[0].get("rfc460Timestamp", "")
+        if first_ts:
+            try:
+                dt = datetime.fromisoformat(first_ts.replace("Z", "+00:00"))
+                end_time = (dt + timedelta(minutes=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            except Exception:
+                pass
+
+    final_frames = frames
     if end_time:
         try:
             final_window = await _get_window(game_id, end_time)
-            frames = final_window.get("frames", [])
+            if final_window.get("frames"):
+                final_frames = final_window["frames"]
         except Exception:
-            frames = window.get("frames", [])
-    else:
-        frames = window.get("frames", [])
+            pass
 
-    # Use last frame for KDA
-    if frames:
-        last_frame = frames[-1]
+    # Use last frame for KDA and winner determination
+    blue_won = False
+    if final_frames:
+        last = final_frames[-1]
+        blue_kills = last.get("blueTeam", {}).get("totalKills", 0)
+        red_kills = last.get("redTeam", {}).get("totalKills", 0)
+        blue_won = blue_kills > red_kills
+
         for side in ("blueTeam", "redTeam"):
-            for p in last_frame.get(side, {}).get("participants", []):
+            for p in last.get(side, {}).get("participants", []):
                 pid = p["participantId"]
                 if pid in participant_info:
                     participant_info[pid]["kills"] = p.get("kills", 0)
                     participant_info[pid]["deaths"] = p.get("deaths", 0)
                     participant_info[pid]["assists"] = p.get("assists", 0)
 
-    # Group into teams
+    # Group players into teams
     team_players: dict[str, list] = {blue_team_id: [], red_team_id: []}
     for p in participant_info.values():
         tid = p.pop("team_id")
@@ -138,11 +137,12 @@ async def _get_game_stats(game_id: str, vods: list[dict], teams_by_id: dict) -> 
     teams_out = []
     for team_id, players in team_players.items():
         info = teams_by_id.get(team_id, {"name": team_id, "code": "???"})
+        is_blue = team_id == blue_team_id
         teams_out.append({
             "name": info["name"],
             "code": info["code"],
-            "side": "blue" if team_id == blue_team_id else "red",
-            "win": False,
+            "side": "blue" if is_blue else "red",
+            "win": blue_won if is_blue else not blue_won,
             "players": _sort_players(players),
         })
 
@@ -207,7 +207,7 @@ async def get_box_score(event_id: str) -> dict:
             continue
 
         try:
-            teams_out = await _get_game_stats(game["id"], game.get("vods", []), teams_by_id)
+            teams_out = await _get_game_stats(game["id"], teams_by_id)
             games_out.append({"number": number, "state": "completed", "teams": teams_out})
         except Exception as e:
             games_out.append({"number": number, "state": "completed", "teams": [], "error": str(e)})
