@@ -36,14 +36,12 @@ async def _get(url: str, params: dict | None = None) -> dict:
 
 async def _get_window(game_id: str, starting_time: str | None = None) -> dict:
     params = {"startingTime": starting_time} if starting_time else {}
-    for attempt in range(3):
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.get(f"{LIVESTATS_BASE}/window/{game_id}", params=params)
+    if r.status_code == 429:
+        await asyncio.sleep(1)
         async with httpx.AsyncClient(timeout=15) as client:
             r = await client.get(f"{LIVESTATS_BASE}/window/{game_id}", params=params)
-        if r.status_code == 429:
-            await asyncio.sleep(2 ** attempt)
-            continue
-        r.raise_for_status()
-        return r.json()
     r.raise_for_status()
     return r.json()
 
@@ -85,11 +83,15 @@ def _aggregate_players(games: list[dict]) -> list[dict]:
     return result
 
 
-async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False) -> list[dict]:
+async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False,
+                          ref_ts: str | None = None) -> list[dict]:
     """
     Fetch player stats from the livestats window endpoint.
     For live games: use latest frames (no startingTime).
-    For completed games: seek 90 min past first frame to retrieve final stats.
+    For completed games: seek forward from a reference timestamp, trying multiple
+    offsets (35, 25, 45 min) and taking the first result with totalKills > 0.
+    ref_ts is used as the seek anchor; it comes from the first frame of the initial
+    window call when available, or from an estimated game-start time as fallback.
     """
     window = await _get_window(game_id)
     metadata = window.get("gameMetadata", {})
@@ -112,39 +114,38 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
     frames = window.get("frames", [])
 
     if is_live:
-        # Latest frames are already the current game state
         final_frames = frames
     else:
-        # Try decreasing time offsets from first frame until we find frames with
-        # actual kills (> 0). The API returns empty when seeking past game end,
-        # so we step down until we land within the game's actual duration.
         final_frames = frames
-        if frames:
-            first_ts = frames[0].get("rfc460Timestamp", "")
-            if first_ts:
-                try:
-                    dt = datetime.fromisoformat(first_ts.replace("Z", "+00:00"))
-                    for offset_min in [90, 60, 45, 30, 20]:
-                        try:
-                            end_time = (dt + timedelta(minutes=offset_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
-                            await asyncio.sleep(0.5)
-                            seek_window = await _get_window(game_id, end_time)
-                            seek_frames = seek_window.get("frames", [])
-                            if not seek_frames:
-                                continue
-                            last_seek = seek_frames[-1]
-                            total_kills = (
-                                last_seek.get("blueTeam", {}).get("totalKills", 0)
-                                + last_seek.get("redTeam", {}).get("totalKills", 0)
-                            )
-                            if total_kills > 0:
-                                final_frames = seek_frames
-                                break
-                        except Exception:
-                            await asyncio.sleep(1)
+        # Anchor: prefer first-frame timestamp; fall back to caller-supplied estimate
+        anchor = frames[0].get("rfc460Timestamp", "") if frames else (ref_ts or "")
+        if anchor:
+            try:
+                dt = datetime.fromisoformat(anchor.replace("Z", "+00:00"))
+                # Try offsets that cover typical LoL pro game lengths (25-45 min).
+                # The API returns empty frames when startingTime is past game end,
+                # so we pick the first offset that yields frames with kills > 0.
+                # No sleep between attempts — 1s inter-game sleep in get_box_score
+                # is sufficient to avoid rate limiting.
+                for offset_min in [35, 25, 45]:
+                    try:
+                        end_time = (dt + timedelta(minutes=offset_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        seek_window = await _get_window(game_id, end_time)
+                        seek_frames = seek_window.get("frames", [])
+                        if not seek_frames:
                             continue
-                except Exception:
-                    pass
+                        last_seek = seek_frames[-1]
+                        total_kills = (
+                            last_seek.get("blueTeam", {}).get("totalKills", 0)
+                            + last_seek.get("redTeam", {}).get("totalKills", 0)
+                        )
+                        if total_kills > 0:
+                            final_frames = seek_frames
+                            break
+                    except Exception:
+                        continue
+            except Exception:
+                pass
 
     blue_won = False
     if final_frames:
@@ -230,6 +231,17 @@ async def get_box_score(event_id: str) -> dict:
     best_of: int = match.get("strategy", {}).get("count", 1)
     teams_by_id = {t["id"]: {"name": t["name"], "code": t["code"]} for t in match.get("teams", [])}
 
+    # Use the event start time as a fallback seek anchor for games whose initial
+    # window call returns empty frames. Each subsequent game is estimated to start
+    # ~75 min after the previous one (35 min game + 15 min break + 25 min setup).
+    event_start_ts = event.get("startTime", "")
+    event_start_dt: datetime | None = None
+    if event_start_ts:
+        try:
+            event_start_dt = datetime.fromisoformat(event_start_ts.replace("Z", "+00:00"))
+        except Exception:
+            pass
+
     games_out = []
     for game in sorted(match.get("games", []), key=lambda g: g.get("number", 0)):
         number = game.get("number", 0)
@@ -239,11 +251,17 @@ async def get_box_score(event_id: str) -> dict:
             games_out.append({"number": number, "state": state, "teams": []})
             continue
 
+        # Estimated start of this specific game based on match start time
+        ref_ts: str | None = None
+        if event_start_dt is not None:
+            estimated = event_start_dt + timedelta(minutes=(number - 1) * 75)
+            ref_ts = estimated.strftime("%Y-%m-%dT%H:%M:%SZ")
+
         try:
             if games_out:
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(1)
             is_live = state == "inProgress"
-            teams_out = await _get_game_stats(game["id"], teams_by_id, is_live=is_live)
+            teams_out = await _get_game_stats(game["id"], teams_by_id, is_live=is_live, ref_ts=ref_ts)
             games_out.append({"number": number, "state": state, "teams": teams_out, "live": is_live})
         except Exception as e:
             games_out.append({"number": number, "state": state, "teams": [], "error": str(e)})
