@@ -46,15 +46,23 @@ HTML = """<!DOCTYPE html>
   .modal-close:hover{color:#e2dfff}
   .modal-header{text-align:center;margin-bottom:20px}
   .modal-teams{font-size:1.3rem;font-weight:700;margin-bottom:4px;color:#e2dfff}
-  .modal-series{font-size:.8rem;color:#5c5490}
+  .modal-meta{font-size:.8rem;color:#5c5490;display:flex;align-items:center;justify-content:center;gap:10px}
+  .live-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#6250F8;
+    box-shadow:0 0 6px #6250F8;animation:pulse 1.2s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+  .live-label{color:#8b7aff;font-weight:600;font-size:.75rem;text-transform:uppercase;letter-spacing:1px}
+  .refresh-ts{font-size:.7rem;color:#3d3660}
+
   .tabs{display:flex;gap:6px;margin-bottom:20px;flex-wrap:wrap}
   .tab{padding:6px 14px;border-radius:6px;border:1px solid #2a2450;background:none;
     color:#5c5490;font-size:.8rem;cursor:pointer;transition:all .15s}
   .tab:hover{border-color:#6250F8;color:#e2dfff}
   .tab.active{background:#6250F8;border-color:#6250F8;color:#fff;font-weight:700}
+  .tab.live-tab{border-color:#6250F8;color:#8b7aff}
   .tab.aggregate{border-style:dashed}
   .tab-content{display:none}
   .tab-content.active{display:block}
+
   .game-teams{display:grid;grid-template-columns:1fr 1fr;gap:16px}
   @media(max-width:620px){.game-teams{grid-template-columns:1fr}}
   .team-box{background:#08071a;border:1px solid #2a2450;border-radius:8px;overflow:hidden}
@@ -67,7 +75,8 @@ HTML = """<!DOCTYPE html>
   td{padding:5px 10px;border-bottom:1px solid #100e26;color:#c8c4f0;vertical-align:middle}
   tr:last-child td{border-bottom:none}
   tr:hover td{background:#0f0d28}
-  .champ-icon{width:30px;height:30px;border-radius:4px;display:block}
+  .champ-icons{display:flex;gap:3px;align-items:center}
+  .champ-icon{width:30px;height:30px;border-radius:4px;display:block;flex-shrink:0}
   .loading-box{text-align:center;padding:32px;color:#5c5490}
   .error-box{text-align:center;padding:32px;color:#e05c8a;font-size:.85rem}
   .not-played{text-align:center;padding:24px;color:#3d3660;font-size:.85rem}
@@ -76,14 +85,21 @@ HTML = """<!DOCTYPE html>
 <body>
 <h1>LoL Esports Scoreboard</h1>
 <div id="date"></div>
-<div id="content"><div id="loading">Loading matches...</div></div>
+<div id="content"><div id="loading">Loading matches…</div></div>
 
 <div class="modal-bg" id="modal-bg">
   <div class="modal">
     <button class="modal-close" onclick="closeModal()">&#x2715;</button>
     <div class="modal-header">
       <div class="modal-teams" id="modal-title"></div>
-      <div class="modal-series" id="modal-series"></div>
+      <div class="modal-meta">
+        <span id="modal-series"></span>
+        <span id="modal-live-badge" style="display:none">
+          <span class="live-dot"></span>
+          <span class="live-label">Live</span>
+        </span>
+        <span class="refresh-ts" id="modal-refresh-ts"></span>
+      </div>
     </div>
     <div class="tabs" id="modal-tabs"></div>
     <div id="modal-body"></div>
@@ -96,7 +112,7 @@ let ddVersion = '15.10.1';
   try {
     const r = await fetch('https://ddragon.leagueoflegends.com/api/versions.json');
     const v = await r.json();
-    if (v && v[0]) ddVersion = v[0];
+    if (v?.[0]) ddVersion = v[0];
   } catch(e) {}
 })();
 
@@ -111,11 +127,16 @@ function champIcon(id){
   return `<img class="champ-icon" src="https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/champion/${id}.png" alt="${id}" title="${id}" onerror="this.style.display='none'">`;
 }
 
+function champIcons(p){
+  const list = p.champions?.length ? p.champions : (p.champion ? [p.champion] : []);
+  return `<div class="champ-icons">${list.filter(Boolean).map(champIcon).join('')}</div>`;
+}
+
 function playerRow(p){
   return `<tr>
-    <td style="width:36px">${champIcon(p.champion)}</td>
+    <td style="width:${(p.champions?.length||1)*34}px">${champIcons(p)}</td>
     <td>${p.name||'—'}</td>
-    <td style="color:#a89fff">${p.kills}/${p.deaths}/${p.assists}</td>
+    <td style="color:#a89fff;white-space:nowrap">${p.kills}/${p.deaths}/${p.assists}</td>
   </tr>`;
 }
 
@@ -123,7 +144,7 @@ function teamBox(team){
   let badge = '';
   if (team.win === true) badge = '<span class="win-badge">WIN</span>';
   else if (team.win === false) badge = '<span class="loss-badge">LOSS</span>';
-  const rows = (team.players||[]).length
+  const rows = team.players?.length
     ? team.players.map(playerRow).join('')
     : '<tr><td colspan="3" style="text-align:center;color:#3d3660;padding:16px">No data</td></tr>';
   return `<div class="team-box">
@@ -142,9 +163,82 @@ function activateTab(id){
   document.getElementById('tab-'+id)?.classList.add('active');
 }
 
-async function openModal(eventId, titleText, seriesText){
+// --- Modal state ---
+let modalEventId = null;
+let liveInterval = null;
+let activeTabId = null;
+
+function renderBoxScore(data){
+  const isLive = data.live;
+  document.getElementById('modal-live-badge').style.display = isLive ? 'inline-flex' : 'none';
+  document.getElementById('modal-refresh-ts').textContent = isLive
+    ? 'Updated ' + new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',second:'2-digit'})
+    : '';
+
+  const tabs = document.getElementById('modal-tabs');
+  const body = document.getElementById('modal-body');
+  const prevTab = activeTabId;
+
+  let tabsHtml = '', contentsHtml = '';
+  data.games.forEach((g, i) => {
+    const id = `game${g.number}`;
+    const isGameLive = g.live;
+    const defaultActive = prevTab ? prevTab === id : i === 0;
+    tabsHtml += `<button class="tab${defaultActive?' active':''}${isGameLive?' live-tab':''}" data-tab="${id}" onclick="setTab('${id}')">
+      Game ${g.number}${isGameLive?' ●':''}
+    </button>`;
+    const inner = (g.state==='completed'||g.state==='inProgress') && g.teams?.length
+      ? `<div class="game-teams">${g.teams.map(teamBox).join('')}</div>`
+      : `<div class="not-played">Not yet played</div>`;
+    contentsHtml += `<div class="tab-content${defaultActive?' active':''}" id="tab-${id}">${inner}</div>`;
+  });
+
+  if(data.combined?.maps_1_2){
+    const active = prevTab === 'agg12';
+    tabsHtml += `<button class="tab aggregate${active?' active':''}" data-tab="agg12" onclick="setTab('agg12')">Maps 1+2</button>`;
+    contentsHtml += `<div class="tab-content${active?' active':''}" id="tab-agg12"><div class="game-teams">${data.combined.maps_1_2.map(teamBox).join('')}</div></div>`;
+  }
+  if(data.combined?.maps_1_3){
+    const active = prevTab === 'agg13';
+    tabsHtml += `<button class="tab aggregate${active?' active':''}" data-tab="agg13" onclick="setTab('agg13')">Maps 1-3</button>`;
+    contentsHtml += `<div class="tab-content${active?' active':''}" id="tab-agg13"><div class="game-teams">${data.combined.maps_1_3.map(teamBox).join('')}</div></div>`;
+  }
+
+  tabs.innerHTML = tabsHtml;
+  body.innerHTML = contentsHtml;
+}
+
+function setTab(id){
+  activeTabId = id;
+  activateTab(id);
+}
+
+async function fetchBoxScore(){
+  if(!modalEventId) return;
+  try {
+    const res = await fetch(`/esports/event/${modalEventId}/boxscore`);
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.detail||'API error');
+    renderBoxScore(data);
+    // Keep polling if still live
+    if(!data.live && liveInterval){
+      clearInterval(liveInterval);
+      liveInterval = null;
+    }
+  } catch(e) {
+    document.getElementById('modal-refresh-ts').textContent = 'Refresh failed';
+  }
+}
+
+async function openModal(eventId, titleText, seriesText, isLive){
+  modalEventId = eventId;
+  activeTabId = null;
+  if(liveInterval){ clearInterval(liveInterval); liveInterval = null; }
+
   document.getElementById('modal-title').textContent = titleText;
   document.getElementById('modal-series').textContent = seriesText;
+  document.getElementById('modal-live-badge').style.display = 'none';
+  document.getElementById('modal-refresh-ts').textContent = '';
   document.getElementById('modal-tabs').innerHTML = '';
   document.getElementById('modal-body').innerHTML = '<div class="loading-box">Loading box scores…</div>';
   document.getElementById('modal-bg').classList.add('open');
@@ -158,7 +252,7 @@ async function openModal(eventId, titleText, seriesText){
   try {
     const res = await fetch(`/esports/event/${eventId}/boxscore`);
     data = await res.json();
-    if(!res.ok) throw new Error(data.detail || 'API error');
+    if(!res.ok) throw new Error(data.detail||'API error');
   } catch(e) {
     document.getElementById('modal-body').innerHTML = `<div class="error-box">Failed to load: ${e.message}</div>`;
     return;
@@ -169,30 +263,21 @@ async function openModal(eventId, titleText, seriesText){
     return;
   }
 
-  let tabsHtml = '', contentsHtml = '';
-  data.games.forEach((g, i) => {
-    const id = `game${g.number}`;
-    tabsHtml += `<button class="tab${i===0?' active':''}" data-tab="${id}" onclick="activateTab('${id}')">Game ${g.number}</button>`;
-    const inner = g.state==='completed' && g.teams?.length
-      ? `<div class="game-teams">${g.teams.map(teamBox).join('')}</div>`
-      : `<div class="not-played">Not yet played</div>`;
-    contentsHtml += `<div class="tab-content${i===0?' active':''}" id="tab-${id}">${inner}</div>`;
-  });
+  renderBoxScore(data);
 
-  if(data.combined?.maps_1_2){
-    tabsHtml += `<button class="tab aggregate" data-tab="agg12" onclick="activateTab('agg12')">Maps 1+2</button>`;
-    contentsHtml += `<div class="tab-content" id="tab-agg12"><div class="game-teams">${data.combined.maps_1_2.map(teamBox).join('')}</div></div>`;
+  // Auto-refresh every 30s while match is live
+  if(isLive || data.live){
+    liveInterval = setInterval(fetchBoxScore, 30000);
   }
-  if(data.combined?.maps_1_3){
-    tabsHtml += `<button class="tab aggregate" data-tab="agg13" onclick="activateTab('agg13')">Maps 1-3</button>`;
-    contentsHtml += `<div class="tab-content" id="tab-agg13"><div class="game-teams">${data.combined.maps_1_3.map(teamBox).join('')}</div></div>`;
-  }
-
-  document.getElementById('modal-tabs').innerHTML = tabsHtml;
-  document.getElementById('modal-body').innerHTML = contentsHtml;
 }
 
-function closeModal(){document.getElementById('modal-bg').classList.remove('open')}
+function closeModal(){
+  document.getElementById('modal-bg').classList.remove('open');
+  if(liveInterval){ clearInterval(liveInterval); liveInterval = null; }
+  modalEventId = null;
+  activeTabId = null;
+}
+
 document.getElementById('modal-bg').addEventListener('click', e => {
   if(e.target === document.getElementById('modal-bg')) closeModal();
 });
@@ -220,7 +305,7 @@ async function load(){
         const bWin = isDone && m.team_b.wins > m.team_a.wins;
         const boLabel = m.best_of > 1 ? `BO${m.best_of}` : '';
         html += `<div class="match ${isLive?'live':isDone?'completed':''}"
-          onclick="openModal('${m.event_id}','${m.team_a.code} vs ${m.team_b.code}','${boLabel} · ${m.league}')">
+          onclick="openModal('${m.event_id}','${m.team_a.code} vs ${m.team_b.code}','${boLabel} · ${m.league}',${isLive})">
           <div class="team">
             <span class="team-code ${aWin?'winner':''}">${m.team_a.code}</span>
             <span class="team-name">${m.team_a.name}</span>
@@ -243,7 +328,7 @@ async function load(){
       html += '</div>';
     }
     content.innerHTML = html;
-  } catch(e) {
+  } catch(e){
     document.getElementById('content').innerHTML = '<div id="error">Failed to load matches.</div>';
   }
 }

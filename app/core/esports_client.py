@@ -46,6 +46,7 @@ def _sort_players(players: list[dict]) -> list[dict]:
 
 
 def _aggregate_players(games: list[dict]) -> list[dict]:
+    """Sum KDA across games; collect all champions played per player."""
     team_map: dict[str, dict] = {}
     for g in games:
         for team in g.get("teams", []):
@@ -56,12 +57,19 @@ def _aggregate_players(games: list[dict]) -> list[dict]:
                 key = p["name"]
                 if key not in team_map[code]["players"]:
                     team_map[code]["players"][key] = {
-                        "name": p["name"], "champion": p["champion"],
-                        "role": p["role"], "kills": 0, "deaths": 0, "assists": 0,
+                        "name": p["name"],
+                        "champion": p["champion"],
+                        "champions": [],
+                        "role": p["role"],
+                        "kills": 0, "deaths": 0, "assists": 0,
                     }
-                team_map[code]["players"][key]["kills"] += p["kills"]
-                team_map[code]["players"][key]["deaths"] += p["deaths"]
-                team_map[code]["players"][key]["assists"] += p["assists"]
+                entry = team_map[code]["players"][key]
+                champ = p.get("champion", "")
+                if champ and champ not in entry["champions"]:
+                    entry["champions"].append(champ)
+                entry["kills"] += p["kills"]
+                entry["deaths"] += p["deaths"]
+                entry["assists"] += p["assists"]
 
     result = []
     for team in team_map.values():
@@ -70,8 +78,12 @@ def _aggregate_players(games: list[dict]) -> list[dict]:
     return result
 
 
-async def _get_game_stats(game_id: str, teams_by_id: dict) -> list[dict]:
-    # First call: get gameMetadata (player names, champions, roles) + first frames
+async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False) -> list[dict]:
+    """
+    Fetch player stats from the livestats window endpoint.
+    For live games: use latest frames (no startingTime).
+    For completed games: seek 90 min past first frame to retrieve final stats.
+    """
     window = await _get_window(game_id)
     metadata = window.get("gameMetadata", {})
 
@@ -84,34 +96,33 @@ async def _get_game_stats(game_id: str, teams_by_id: dict) -> list[dict]:
             participant_info[p["participantId"]] = {
                 "name": p.get("summonerName", ""),
                 "champion": p.get("championId", ""),
+                "champions": [p.get("championId", "")] if p.get("championId") else [],
                 "role": p.get("role", "").lower(),
                 "team_id": team_id,
                 "kills": 0, "deaths": 0, "assists": 0,
             }
 
-    # Second call: seek 45 min past first frame to land at/after game end
-    # This avoids VOD timing math — 45 min > any pro game, API returns last available frames
     frames = window.get("frames", [])
-    end_time: str | None = None
-    if frames:
-        first_ts = frames[0].get("rfc460Timestamp", "")
-        if first_ts:
-            try:
-                dt = datetime.fromisoformat(first_ts.replace("Z", "+00:00"))
-                end_time = (dt + timedelta(minutes=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            except Exception:
-                pass
 
-    final_frames = frames
-    if end_time:
-        try:
-            final_window = await _get_window(game_id, end_time)
-            if final_window.get("frames"):
-                final_frames = final_window["frames"]
-        except Exception:
-            pass
+    if is_live:
+        # Latest frames are already the current game state
+        final_frames = frames
+    else:
+        # Seek 90 min past first frame — lands after any possible game length,
+        # causing the API to return the last available frames (final game state).
+        final_frames = frames
+        if frames:
+            first_ts = frames[0].get("rfc460Timestamp", "")
+            if first_ts:
+                try:
+                    dt = datetime.fromisoformat(first_ts.replace("Z", "+00:00"))
+                    end_time = (dt + timedelta(minutes=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    final_window = await _get_window(game_id, end_time)
+                    if final_window.get("frames"):
+                        final_frames = final_window["frames"]
+                except Exception:
+                    pass
 
-    # Use last frame for KDA and winner determination
     blue_won = False
     if final_frames:
         last = final_frames[-1]
@@ -127,7 +138,6 @@ async def _get_game_stats(game_id: str, teams_by_id: dict) -> list[dict]:
                     participant_info[pid]["deaths"] = p.get("deaths", 0)
                     participant_info[pid]["assists"] = p.get("assists", 0)
 
-    # Group players into teams
     team_players: dict[str, list] = {blue_team_id: [], red_team_id: []}
     for p in participant_info.values():
         tid = p.pop("team_id")
@@ -202,15 +212,16 @@ async def get_box_score(event_id: str) -> dict:
         number = game.get("number", 0)
         state = game.get("state", "unstarted")
 
-        if state != "completed":
+        if state not in ("completed", "inProgress"):
             games_out.append({"number": number, "state": state, "teams": []})
             continue
 
         try:
-            teams_out = await _get_game_stats(game["id"], teams_by_id)
-            games_out.append({"number": number, "state": "completed", "teams": teams_out})
+            is_live = state == "inProgress"
+            teams_out = await _get_game_stats(game["id"], teams_by_id, is_live=is_live)
+            games_out.append({"number": number, "state": state, "teams": teams_out, "live": is_live})
         except Exception as e:
-            games_out.append({"number": number, "state": "completed", "teams": [], "error": str(e)})
+            games_out.append({"number": number, "state": state, "teams": [], "error": str(e)})
 
     completed = [g for g in games_out if g["state"] == "completed" and g.get("teams")]
     combined: dict[str, list] = {}
@@ -219,4 +230,11 @@ async def get_box_score(event_id: str) -> dict:
     if best_of >= 5 and len(completed) >= 3:
         combined["maps_1_3"] = _aggregate_players(completed[:3])
 
-    return {"event_id": event_id, "best_of": best_of, "games": games_out, "combined": combined}
+    match_live = any(g.get("live") for g in games_out)
+    return {
+        "event_id": event_id,
+        "best_of": best_of,
+        "live": match_live,
+        "games": games_out,
+        "combined": combined,
+    }
