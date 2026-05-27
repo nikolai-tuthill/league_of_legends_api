@@ -1,3 +1,4 @@
+import asyncio
 import httpx
 from datetime import datetime, timezone, timedelta
 
@@ -35,8 +36,14 @@ async def _get(url: str, params: dict | None = None) -> dict:
 
 async def _get_window(game_id: str, starting_time: str | None = None) -> dict:
     params = {"startingTime": starting_time} if starting_time else {}
-    async with httpx.AsyncClient(timeout=15) as client:
-        r = await client.get(f"{LIVESTATS_BASE}/window/{game_id}", params=params)
+    for attempt in range(3):
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.get(f"{LIVESTATS_BASE}/window/{game_id}", params=params)
+        if r.status_code == 429:
+            await asyncio.sleep(2 ** attempt)
+            continue
+        r.raise_for_status()
+        return r.json()
     r.raise_for_status()
     return r.json()
 
@@ -117,6 +124,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                 try:
                     dt = datetime.fromisoformat(first_ts.replace("Z", "+00:00"))
                     end_time = (dt + timedelta(minutes=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    await asyncio.sleep(0.3)
                     final_window = await _get_window(game_id, end_time)
                     if final_window.get("frames"):
                         final_frames = final_window["frames"]
@@ -217,6 +225,8 @@ async def get_box_score(event_id: str) -> dict:
             continue
 
         try:
+            if games_out:
+                await asyncio.sleep(0.5)
             is_live = state == "inProgress"
             teams_out = await _get_game_stats(game["id"], teams_by_id, is_live=is_live)
             games_out.append({"number": number, "state": state, "teams": teams_out, "live": is_live})
