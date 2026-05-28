@@ -68,7 +68,8 @@ HTML = """<!DOCTYPE html>
   .team-box{background:#08071a;border:1px solid #2a2450;border-radius:8px;overflow:hidden}
   .team-box-header{padding:10px 14px;font-weight:700;font-size:.85rem;
     display:flex;align-items:center;justify-content:space-between;background:#0e0c22}
-  .team-kills{font-size:.75rem;color:#8b7aff;font-weight:700;letter-spacing:.5px}
+  .kills-bar{text-align:center;font-size:1.15rem;font-weight:700;color:#e2dfff;margin-bottom:14px;letter-spacing:1px}
+  .kills-sep{color:#3d3660;margin:0 12px;font-weight:400}
   .win-badge{font-size:.65rem;background:#7dff89;color:#08071a;padding:2px 8px;border-radius:4px;font-weight:800}
   .loss-badge{font-size:.65rem;background:#3a2040;color:#e05c8a;padding:2px 8px;border-radius:4px;font-weight:800;border:1px solid #e05c8a}
   table{width:100%;border-collapse:collapse;font-size:.78rem}
@@ -253,9 +254,6 @@ function teamBox(team, statsAvailable=true){
   let badge = '';
   if (team.win === true) badge = '<span class="win-badge">WIN</span>';
   else if (team.win === false) badge = '<span class="loss-badge">LOSS</span>';
-  const killsTag = (team.total_kills != null)
-    ? `<span class="team-kills">${team.total_kills}</span>`
-    : '';
   const rows = team.players?.length
     ? team.players.map(p => playerRow(p, statsAvailable)).join('')
     : '<tr><td colspan="3" style="text-align:center;color:#3d3660;padding:16px">No data</td></tr>';
@@ -265,7 +263,7 @@ function teamBox(team, statsAvailable=true){
   return `<div class="team-box">
     <div class="team-box-header">
       <span>${team.code} — ${team.name}</span>
-      <div style="display:flex;align-items:center;gap:8px">${killsTag}${badge}</div>
+      ${badge}
     </div>
     ${notice}
     <table>
@@ -311,9 +309,15 @@ function renderBoxScore(data){
       Map ${g.number}${isMapLive?' ●':''}
     </button>`;
     const statsAvailable = g.stats_available !== false;
-    const inner = (g.state==='completed'||g.state==='inProgress') && g.teams?.length
-      ? `<div class="game-teams">${g.teams.map(t => teamBox(t, statsAvailable)).join('')}</div>`
-      : `<div class="not-played">Not yet played</div>`;
+    let inner;
+    if ((g.state==='completed'||g.state==='inProgress') && g.teams?.length) {
+      const kills = g.teams.every(t => t.total_kills != null)
+        ? `<div class="kills-bar">${g.teams[0].total_kills}<span class="kills-sep">—</span>${g.teams[1].total_kills}</div>`
+        : '';
+      inner = kills + `<div class="game-teams">${g.teams.map(t => teamBox(t, statsAvailable)).join('')}</div>`;
+    } else {
+      inner = `<div class="not-played">Not yet played</div>`;
+    }
     contentsHtml += `<div class="tab-content${defaultActive?' active':''}" id="tab-${id}">${inner}</div>`;
   });
 
