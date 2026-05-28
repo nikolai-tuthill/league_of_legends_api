@@ -122,6 +122,8 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
         if anchor:
             try:
                 dt = datetime.fromisoformat(anchor.replace("Z", "+00:00"))
+                # Riot's livestats API requires startingTime rounded to 10s intervals.
+                dt = dt.replace(second=(dt.second // 10) * 10, microsecond=0)
                 # Try offsets that cover typical LoL pro game lengths (25-45 min).
                 # The API returns empty frames when startingTime is past game end,
                 # so we pick the first offset that yields frames with kills > 0.
@@ -335,6 +337,7 @@ async def debug_event(event_id: str) -> dict:
             seeks: dict = {}
             try:
                 dt = datetime.fromisoformat(first_ts.replace("Z", "+00:00"))
+                dt = dt.replace(second=(dt.second // 10) * 10, microsecond=0)
                 for offset in [20, 25, 30, 35, 40, 45, 60, 90]:
                     end_time = (dt + timedelta(minutes=offset)).strftime("%Y-%m-%dT%H:%M:%SZ")
                     try:
