@@ -367,7 +367,16 @@ async def get_box_score(event_id: str) -> dict:
         if agg:
             combined["maps_1_3"] = agg
 
-    match_live = any(g.get("live") for g in games_out)
+    wins_needed = (best_of + 1) // 2
+    team_wins: dict[str, int] = {}
+    for g in games_out:
+        if g["state"] == "completed" and g.get("teams"):
+            for t in g["teams"]:
+                if t.get("win") is True:
+                    team_wins[t["code"]] = team_wins.get(t["code"], 0) + 1
+    series_decided = any(w >= wins_needed for w in team_wins.values())
+
+    match_live = any(g.get("live") for g in games_out) and not series_decided
 
     return {
         "event_id": event_id,
