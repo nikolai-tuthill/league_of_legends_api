@@ -115,20 +115,23 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
 
     if is_live:
         # The no-startingTime call returns beginning-of-game frames, not the latest.
-        # Always seek to now-60s to get current frames; fall back to initial frames
-        # only if the seek fails or returns nothing (e.g., game just started).
-        try:
-            now = datetime.now(timezone.utc)
-            recent_ts = now.replace(
-                second=(now.second // 10) * 10, microsecond=0
-            ) - timedelta(seconds=60)
-            recent_window = await _get_window(
-                game_id, recent_ts.strftime("%Y-%m-%dT%H:%M:%SZ")
-            )
-            recent_frames = recent_window.get("frames", [])
-            final_frames = recent_frames if recent_frames else frames
-        except Exception:
-            final_frames = frames
+        # The feed has a ~2-3 min delay, so try progressively larger lookbacks until
+        # we get non-empty frames; fall back to the initial frames as a last resort.
+        final_frames = frames
+        now = datetime.now(timezone.utc)
+        now_rounded = now.replace(second=(now.second // 10) * 10, microsecond=0)
+        for lookback_sec in [90, 150, 240, 360]:
+            try:
+                recent_ts = now_rounded - timedelta(seconds=lookback_sec)
+                recent_window = await _get_window(
+                    game_id, recent_ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+                )
+                recent_frames = recent_window.get("frames", [])
+                if recent_frames:
+                    final_frames = recent_frames
+                    break
+            except Exception:
+                continue
     else:
         final_frames = frames
         # Anchor: prefer first-frame timestamp; fall back to caller-supplied estimate
@@ -214,7 +217,18 @@ async def get_today_matches() -> list[dict]:
     for league_name, league_id in LEAGUES.items():
         try:
             data = await _get(f"{ESPORTS_BASE}/getSchedule", {"hl": "en-US", "leagueId": league_id})
-            events = data.get("data", {}).get("schedule", {}).get("events", [])
+            schedule = data.get("data", {}).get("schedule", {})
+            events = list(schedule.get("events", []))
+            # Live and completed games shift to the "older" page as the schedule
+            # cursor advances past them. Fetch one page back to catch them.
+            older_token = schedule.get("pages", {}).get("older")
+            if older_token:
+                try:
+                    older = await _get(f"{ESPORTS_BASE}/getSchedule",
+                                       {"hl": "en-US", "leagueId": league_id, "pageToken": older_token})
+                    events += older.get("data", {}).get("schedule", {}).get("events", [])
+                except Exception:
+                    pass
             for event in events:
                 start = event.get("startTime", "")
                 if not start.startswith(today):
