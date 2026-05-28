@@ -186,11 +186,17 @@ function renderBoxScore(data){
   const body = document.getElementById('modal-body');
   const prevTab = activeTabId;
 
+  // Auto-follow the live game: if the live game changed (or none was selected),
+  // switch to whichever game is currently in progress.
+  const liveGameId = data.games.find(g => g.live) ? `game${data.games.find(g => g.live).number}` : null;
+  const prevTabWasLive = prevTab && data.games.some(g => g.live && `game${g.number}` === prevTab);
+  const targetTab = liveGameId && !prevTabWasLive ? liveGameId : (prevTab || 'game1');
+
   let tabsHtml = '', contentsHtml = '';
   data.games.forEach((g, i) => {
     const id = `game${g.number}`;
     const isGameLive = g.live;
-    const defaultActive = prevTab ? prevTab === id : i === 0;
+    const defaultActive = targetTab === id || (!prevTab && i === 0 && !liveGameId);
     tabsHtml += `<button class="tab${defaultActive?' active':''}${isGameLive?' live-tab':''}" data-tab="${id}" onclick="setTab('${id}')">
       Game ${g.number}${isGameLive?' ●':''}
     </button>`;

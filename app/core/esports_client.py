@@ -432,3 +432,40 @@ async def debug_event(event_id: str) -> dict:
         out["games"].append(entry)
 
     return out
+
+
+async def debug_schedule() -> dict:
+    """Return raw league names/IDs/slugs from the global schedule for today."""
+    today = datetime.now(timezone.utc).date().isoformat()
+    leagues_seen: dict[str, dict] = {}
+    params: dict = {"hl": "en-US"}
+    for page in range(4):
+        try:
+            data = await _get(f"{ESPORTS_BASE}/getSchedule", params)
+            schedule = data.get("data", {}).get("schedule", {})
+            events = schedule.get("events", [])
+            passed = False
+            for e in events:
+                start = e.get("startTime", "")
+                league = e.get("league", {})
+                lid = league.get("id", "")
+                if lid not in leagues_seen:
+                    leagues_seen[lid] = {
+                        "id": lid,
+                        "name": league.get("name", ""),
+                        "slug": league.get("slug", ""),
+                        "today_events": 0,
+                    }
+                if start.startswith(today):
+                    leagues_seen[lid]["today_events"] += 1
+                if start < today:
+                    passed = True
+            if passed:
+                break
+            older = schedule.get("pages", {}).get("older")
+            if not older:
+                break
+            params = {"hl": "en-US", "pageToken": older}
+        except Exception as e:
+            return {"error": str(e), "page": page}
+    return {"today": today, "leagues": list(leagues_seen.values())}
