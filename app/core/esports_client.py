@@ -114,7 +114,21 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
     frames = window.get("frames", [])
 
     if is_live:
+        # For live games: no-startingTime returns the most recent frames.
+        # If empty (game not yet in feed), try seeking to now-60s.
         final_frames = frames
+        if not frames:
+            try:
+                now = datetime.now(timezone.utc)
+                recent_ts = now.replace(
+                    second=(now.second // 10) * 10, microsecond=0
+                ) - timedelta(seconds=60)
+                recent_window = await _get_window(
+                    game_id, recent_ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+                )
+                final_frames = recent_window.get("frames", [])
+            except Exception:
+                pass
     else:
         final_frames = frames
         # Anchor: prefer first-frame timestamp; fall back to caller-supplied estimate
@@ -124,12 +138,10 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                 dt = datetime.fromisoformat(anchor.replace("Z", "+00:00"))
                 # Riot's livestats API requires startingTime rounded to 10s intervals.
                 dt = dt.replace(second=(dt.second // 10) * 10, microsecond=0)
-                # Try offsets that cover typical LoL pro game lengths (25-45 min).
-                # The API returns empty frames when startingTime is past game end,
-                # so we pick the first offset that yields frames with kills > 0.
-                # No sleep between attempts — 1s inter-game sleep in get_box_score
-                # is sufficient to avoid rate limiting.
-                for offset_min in [35, 25, 45]:
+                # Start with large offsets (past game end) so the API returns the
+                # final ~10 frames rather than mid-game frames. Fall back to smaller
+                # offsets only if the large ones return empty (very short games).
+                for offset_min in [60, 45, 35, 25]:
                     try:
                         end_time = (dt + timedelta(minutes=offset_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
                         seek_window = await _get_window(game_id, end_time)
@@ -178,7 +190,8 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
             "name": info["name"],
             "code": info["code"],
             "side": "blue" if is_blue else "red",
-            "win": blue_won if is_blue else not blue_won,
+            # Only mark win/loss for completed games; leave null for in-progress
+            "win": (blue_won if is_blue else not blue_won) if not is_live else None,
             "players": _sort_players(players),
         })
 
@@ -275,12 +288,20 @@ async def get_box_score(event_id: str) -> dict:
         except Exception as e:
             games_out.append({"number": number, "state": state, "teams": [], "error": str(e)})
 
-    completed = [g for g in games_out if g["state"] == "completed"]
+    all_completed = [g for g in games_out if g["state"] == "completed"]
+    with_teams = [g for g in all_completed if g.get("teams")]
     combined: dict[str, list] = {}
-    if best_of >= 3 and len(completed) >= 2:
-        combined["maps_1_2"] = _aggregate_players(completed[:2])
-    if best_of >= 5 and len(completed) >= 3:
-        combined["maps_1_3"] = _aggregate_players(completed[:3])
+    # Show aggregate tab based on how many games are completed, but only
+    # aggregate games that have actual player data (non-empty teams).
+    # This prevents blank tabs when early games errored but later ones didn't.
+    if best_of >= 3 and len(all_completed) >= 2:
+        agg = _aggregate_players(with_teams[:2])
+        if agg:
+            combined["maps_1_2"] = agg
+    if best_of >= 5 and len(all_completed) >= 3:
+        agg = _aggregate_players(with_teams[:3])
+        if agg:
+            combined["maps_1_3"] = agg
 
     match_live = any(g.get("live") for g in games_out)
     return {
