@@ -314,7 +314,11 @@ async function load(){
     for(const [league, lms] of Object.entries(byLeague)){
       html += `<div class="league-group"><div class="league-title">${league}</div>`;
       for(const m of lms){
-        const isLive = m.state==='inProgress', isDone = m.state==='completed';
+        const isLive = m.state==='inProgress';
+        // Treat as done if the API says completed OR if wins are recorded
+        // (some leagues e.g. LCK Challengers leave state as "unstarted" after games finish)
+        const hasWins = m.team_a.wins > 0 || m.team_b.wins > 0;
+        const isDone = m.state==='completed' || (!isLive && hasWins);
         const aWin = isDone && m.team_a.wins > m.team_b.wins;
         const bWin = isDone && m.team_b.wins > m.team_a.wins;
         const boLabel = m.best_of > 1 ? `BO${m.best_of}` : '';
