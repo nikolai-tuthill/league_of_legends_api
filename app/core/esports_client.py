@@ -164,6 +164,8 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
             except Exception:
                 pass
 
+    blue_kills = 0
+    red_kills = 0
     blue_won = False
     if final_frames:
         last = final_frames[-1]
@@ -203,6 +205,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
             "code": info["code"],
             "side": "blue" if is_blue else "red",
             "win": (blue_won if is_blue else not blue_won) if not is_live else None,
+            "total_kills": blue_kills if is_blue else red_kills,
             "players": _sort_players(players),
         })
 
