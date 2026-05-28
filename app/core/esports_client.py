@@ -212,64 +212,74 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
 
 async def get_today_matches() -> list[dict]:
     today = datetime.now(timezone.utc).date().isoformat()
-    results = []
 
-    for league_name, league_id in LEAGUES.items():
+    # Match by both league ID (for speed) and lowercase name (for resilience to ID changes).
+    league_ids = set(LEAGUES.values())
+    league_names_lower = {k.lower() for k in LEAGUES}
+
+    # Fetch the global schedule (no leagueId) so we're not blocked by stale per-league IDs.
+    # The cursor starts at "now", so upcoming events are on the first page and
+    # live/completed games have shifted to older pages — paginate backward until
+    # we find events from before today (max 6 pages total).
+    all_events: list[dict] = []
+    seen_ids: set[str] = set()
+    params: dict = {"hl": "en-US"}
+
+    for _ in range(6):
         try:
-            data = await _get(f"{ESPORTS_BASE}/getSchedule", {"hl": "en-US", "leagueId": league_id})
+            data = await _get(f"{ESPORTS_BASE}/getSchedule", params)
             schedule = data.get("data", {}).get("schedule", {})
-            events = list(schedule.get("events", []))
-            # Live/completed games shift to older pages as the schedule cursor advances.
-            # Paginate backward until we find events clearly before today (max 4 pages).
-            seen_ids: set[str] = {e.get("match", {}).get("id", "") for e in events}
-            older_token = schedule.get("pages", {}).get("older")
-            pages_back = 0
-            while older_token and pages_back < 4:
-                try:
-                    older = await _get(f"{ESPORTS_BASE}/getSchedule",
-                                       {"hl": "en-US", "leagueId": league_id, "pageToken": older_token})
-                    older_schedule = older.get("data", {}).get("schedule", {})
-                    older_events = older_schedule.get("events", [])
-                    for e in older_events:
-                        eid = e.get("match", {}).get("id", "")
-                        if eid not in seen_ids:
-                            seen_ids.add(eid)
-                            events.append(e)
-                    # Stop once we've gone back past today
-                    if any(e.get("startTime", "") < today for e in older_events):
-                        break
-                    older_token = older_schedule.get("pages", {}).get("older")
-                    pages_back += 1
-                except Exception:
-                    break
-            for event in events:
-                start = event.get("startTime", "")
+            events = schedule.get("events", [])
+            passed_today = False
+            for e in events:
+                start = e.get("startTime", "")
+                if start < today:
+                    passed_today = True
+                    continue
                 if not start.startswith(today):
                     continue
-                match = event.get("match", {})
-                teams = match.get("teams", [])
-                if len(teams) < 2:
+                mid = e.get("match", {}).get("id", "")
+                if mid in seen_ids:
                     continue
-                strategy = match.get("strategy", {})
-                results.append({
-                    "event_id": match.get("id", ""),
-                    "league": event.get("league", {}).get("name", league_name),
-                    "start_time": start,
-                    "state": event.get("state", "unstarted"),
-                    "best_of": strategy.get("count", 1),
-                    "team_a": {
-                        "name": teams[0].get("name", ""),
-                        "code": teams[0].get("code", ""),
-                        "wins": teams[0].get("result", {}).get("gameWins", 0),
-                    },
-                    "team_b": {
-                        "name": teams[1].get("name", ""),
-                        "code": teams[1].get("code", ""),
-                        "wins": teams[1].get("result", {}).get("gameWins", 0),
-                    },
-                })
+                league = e.get("league", {})
+                if league.get("id") not in league_ids and league.get("name", "").lower() not in league_names_lower:
+                    continue
+                seen_ids.add(mid)
+                all_events.append(e)
+            if passed_today:
+                break
+            older_token = schedule.get("pages", {}).get("older")
+            if not older_token:
+                break
+            params = {"hl": "en-US", "pageToken": older_token}
         except Exception:
+            break
+
+    results = []
+    for event in all_events:
+        match = event.get("match", {})
+        teams = match.get("teams", [])
+        if len(teams) < 2:
             continue
+        strategy = match.get("strategy", {})
+        start = event.get("startTime", "")
+        results.append({
+            "event_id": match.get("id", ""),
+            "league": event.get("league", {}).get("name", ""),
+            "start_time": start,
+            "state": event.get("state", "unstarted"),
+            "best_of": strategy.get("count", 1),
+            "team_a": {
+                "name": teams[0].get("name", ""),
+                "code": teams[0].get("code", ""),
+                "wins": teams[0].get("result", {}).get("gameWins", 0),
+            },
+            "team_b": {
+                "name": teams[1].get("name", ""),
+                "code": teams[1].get("code", ""),
+                "wins": teams[1].get("result", {}).get("gameWins", 0),
+            },
+        })
 
     results.sort(key=lambda x: x["start_time"])
     return results
