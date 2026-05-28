@@ -254,7 +254,7 @@ function teamBox(team, statsAvailable=true){
   if (team.win === true) badge = '<span class="win-badge">WIN</span>';
   else if (team.win === false) badge = '<span class="loss-badge">LOSS</span>';
   const killsTag = (team.total_kills != null)
-    ? `<span class="team-kills">${team.total_kills}K</span>`
+    ? `<span class="team-kills">${team.total_kills}</span>`
     : '';
   const rows = team.players?.length
     ? team.players.map(p => playerRow(p, statsAvailable)).join('')
