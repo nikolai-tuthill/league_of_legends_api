@@ -132,23 +132,30 @@ function champIcons(p){
   return `<div class="champ-icons">${list.filter(Boolean).map(champIcon).join('')}</div>`;
 }
 
-function playerRow(p){
+function playerRow(p, statsAvailable){
+  const kda = statsAvailable
+    ? `${p.kills}/${p.deaths}/${p.assists}`
+    : `<span style="color:#3d3660">—</span>`;
   return `<tr>
     <td style="width:${(p.champions?.length||1)*34}px">${champIcons(p)}</td>
     <td>${p.name||'—'}</td>
-    <td style="color:#a89fff;white-space:nowrap">${p.kills}/${p.deaths}/${p.assists}</td>
+    <td style="color:#a89fff;white-space:nowrap">${kda}</td>
   </tr>`;
 }
 
-function teamBox(team){
+function teamBox(team, statsAvailable=true){
   let badge = '';
   if (team.win === true) badge = '<span class="win-badge">WIN</span>';
   else if (team.win === false) badge = '<span class="loss-badge">LOSS</span>';
   const rows = team.players?.length
-    ? team.players.map(playerRow).join('')
+    ? team.players.map(p => playerRow(p, statsAvailable)).join('')
     : '<tr><td colspan="3" style="text-align:center;color:#3d3660;padding:16px">No data</td></tr>';
+  const notice = !statsAvailable
+    ? `<div style="font-size:11px;color:#3d3660;text-align:center;padding:4px 0 2px">Live stats not tracked for this game</div>`
+    : '';
   return `<div class="team-box">
     <div class="team-box-header"><span>${team.code} — ${team.name}</span>${badge}</div>
+    ${notice}
     <table>
       <thead><tr><th></th><th>Player</th><th>K/D/A</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -187,8 +194,9 @@ function renderBoxScore(data){
     tabsHtml += `<button class="tab${defaultActive?' active':''}${isGameLive?' live-tab':''}" data-tab="${id}" onclick="setTab('${id}')">
       Game ${g.number}${isGameLive?' ●':''}
     </button>`;
+    const statsAvailable = g.stats_available !== false;
     const inner = (g.state==='completed'||g.state==='inProgress') && g.teams?.length
-      ? `<div class="game-teams">${g.teams.map(teamBox).join('')}</div>`
+      ? `<div class="game-teams">${g.teams.map(t => teamBox(t, statsAvailable)).join('')}</div>`
       : `<div class="not-played">Not yet played</div>`;
     contentsHtml += `<div class="tab-content${defaultActive?' active':''}" id="tab-${id}">${inner}</div>`;
   });
