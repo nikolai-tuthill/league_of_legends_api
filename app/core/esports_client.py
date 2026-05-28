@@ -182,9 +182,18 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
         if tid in team_players:
             team_players[tid].append(p)
 
+    # esportsTeamId in window metadata sometimes differs from team.id in getEventDetails.
+    # If exactly one window ID is missing from teams_by_id and exactly one match team is
+    # unaccounted for, they must be the same team — map them together.
+    unmatched_window = set(team_players) - set(teams_by_id)
+    unused_match = set(teams_by_id) - set(team_players)
+    resolved_teams = dict(teams_by_id)
+    if len(unmatched_window) == 1 and len(unused_match) == 1:
+        resolved_teams[next(iter(unmatched_window))] = teams_by_id[next(iter(unused_match))]
+
     teams_out = []
     for team_id, players in team_players.items():
-        info = teams_by_id.get(team_id, {"name": team_id, "code": "???"})
+        info = resolved_teams.get(team_id, {"name": team_id, "code": "???"})
         is_blue = team_id == blue_team_id
         teams_out.append({
             "name": info["name"],
