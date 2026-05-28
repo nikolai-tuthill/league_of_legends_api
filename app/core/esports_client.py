@@ -202,7 +202,6 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
             "name": info["name"],
             "code": info["code"],
             "side": "blue" if is_blue else "red",
-            # Only mark win/loss for completed games; leave null for in-progress
             "win": (blue_won if is_blue else not blue_won) if not is_live else None,
             "players": _sort_players(players),
         })
@@ -336,12 +335,8 @@ async def get_box_score(event_id: str) -> dict:
             teams_out = await _get_game_stats(game["id"], teams_by_id, is_live=is_live, ref_ts=ref_ts)
             all_players = [p for team in teams_out for p in team.get("players", [])]
             if is_live:
-                # For live games, stats are available if we have any player data at all.
-                # KDA starts at 0 legitimately; hiding it would be wrong.
                 stats_available = bool(all_players)
             else:
-                # For completed games, 0/0/0 across the board means the feed
-                # returned no meaningful data, so flag it as unavailable.
                 stats_available = any(
                     p.get("kills", 0) + p.get("deaths", 0) + p.get("assists", 0) > 0
                     for p in all_players
@@ -353,22 +348,24 @@ async def get_box_score(event_id: str) -> dict:
         except Exception as e:
             games_out.append({"number": number, "state": state, "teams": [], "error": str(e)})
 
-    all_completed = [g for g in games_out if g["state"] == "completed"]
-    with_teams = [g for g in all_completed if g.get("teams")]
+    # Include games with data regardless of live/completed — aggregate is useful
+    # even when the last game hasn't officially flipped to completed yet.
+    games_with_data = [
+        g for g in games_out
+        if g["state"] in ("completed", "inProgress") and g.get("teams")
+    ]
     combined: dict[str, list] = {}
-    # Show aggregate tab based on how many games are completed, but only
-    # aggregate games that have actual player data (non-empty teams).
-    # This prevents blank tabs when early games errored but later ones didn't.
-    if best_of == 3 and len(all_completed) >= 2:
-        agg = _aggregate_players(with_teams[:2])
+    if best_of == 3 and len(games_with_data) >= 2:
+        agg = _aggregate_players(games_with_data[:2])
         if agg:
             combined["maps_1_2"] = agg
-    if best_of >= 5 and len(all_completed) >= 3:
-        agg = _aggregate_players(with_teams[:3])
+    if best_of >= 5 and len(games_with_data) >= 3:
+        agg = _aggregate_players(games_with_data[:3])
         if agg:
             combined["maps_1_3"] = agg
 
     match_live = any(g.get("live") for g in games_out)
+
     return {
         "event_id": event_id,
         "best_of": best_of,
