@@ -204,12 +204,12 @@ function renderBoxScore(data){
   if(data.combined?.maps_1_2){
     const active = prevTab === 'agg12';
     tabsHtml += `<button class="tab aggregate${active?' active':''}" data-tab="agg12" onclick="setTab('agg12')">Maps 1+2</button>`;
-    contentsHtml += `<div class="tab-content${active?' active':''}" id="tab-agg12"><div class="game-teams">${data.combined.maps_1_2.map(teamBox).join('')}</div></div>`;
+    contentsHtml += `<div class="tab-content${active?' active':''}" id="tab-agg12"><div class="game-teams">${data.combined.maps_1_2.map(t => teamBox(t)).join('')}</div></div>`;
   }
   if(data.combined?.maps_1_3){
     const active = prevTab === 'agg13';
     tabsHtml += `<button class="tab aggregate${active?' active':''}" data-tab="agg13" onclick="setTab('agg13')">Maps 1-3</button>`;
-    contentsHtml += `<div class="tab-content${active?' active':''}" id="tab-agg13"><div class="game-teams">${data.combined.maps_1_3.map(teamBox).join('')}</div></div>`;
+    contentsHtml += `<div class="tab-content${active?' active':''}" id="tab-agg13"><div class="game-teams">${data.combined.maps_1_3.map(t => teamBox(t)).join('')}</div></div>`;
   }
 
   tabs.innerHTML = tabsHtml;
