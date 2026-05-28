@@ -114,21 +114,21 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
     frames = window.get("frames", [])
 
     if is_live:
-        # For live games: no-startingTime returns the most recent frames.
-        # If empty (game not yet in feed), try seeking to now-60s.
-        final_frames = frames
-        if not frames:
-            try:
-                now = datetime.now(timezone.utc)
-                recent_ts = now.replace(
-                    second=(now.second // 10) * 10, microsecond=0
-                ) - timedelta(seconds=60)
-                recent_window = await _get_window(
-                    game_id, recent_ts.strftime("%Y-%m-%dT%H:%M:%SZ")
-                )
-                final_frames = recent_window.get("frames", [])
-            except Exception:
-                pass
+        # The no-startingTime call returns beginning-of-game frames, not the latest.
+        # Always seek to now-60s to get current frames; fall back to initial frames
+        # only if the seek fails or returns nothing (e.g., game just started).
+        try:
+            now = datetime.now(timezone.utc)
+            recent_ts = now.replace(
+                second=(now.second // 10) * 10, microsecond=0
+            ) - timedelta(seconds=60)
+            recent_window = await _get_window(
+                game_id, recent_ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+            )
+            recent_frames = recent_window.get("frames", [])
+            final_frames = recent_frames if recent_frames else frames
+        except Exception:
+            final_frames = frames
     else:
         final_frames = frames
         # Anchor: prefer first-frame timestamp; fall back to caller-supplied estimate
