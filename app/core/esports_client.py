@@ -219,16 +219,29 @@ async def get_today_matches() -> list[dict]:
             data = await _get(f"{ESPORTS_BASE}/getSchedule", {"hl": "en-US", "leagueId": league_id})
             schedule = data.get("data", {}).get("schedule", {})
             events = list(schedule.get("events", []))
-            # Live and completed games shift to the "older" page as the schedule
-            # cursor advances past them. Fetch one page back to catch them.
+            # Live/completed games shift to older pages as the schedule cursor advances.
+            # Paginate backward until we find events clearly before today (max 4 pages).
+            seen_ids: set[str] = {e.get("match", {}).get("id", "") for e in events}
             older_token = schedule.get("pages", {}).get("older")
-            if older_token:
+            pages_back = 0
+            while older_token and pages_back < 4:
                 try:
                     older = await _get(f"{ESPORTS_BASE}/getSchedule",
                                        {"hl": "en-US", "leagueId": league_id, "pageToken": older_token})
-                    events += older.get("data", {}).get("schedule", {}).get("events", [])
+                    older_schedule = older.get("data", {}).get("schedule", {})
+                    older_events = older_schedule.get("events", [])
+                    for e in older_events:
+                        eid = e.get("match", {}).get("id", "")
+                        if eid not in seen_ids:
+                            seen_ids.add(eid)
+                            events.append(e)
+                    # Stop once we've gone back past today
+                    if any(e.get("startTime", "") < today for e in older_events):
+                        break
+                    older_token = older_schedule.get("pages", {}).get("older")
+                    pages_back += 1
                 except Exception:
-                    pass
+                    break
             for event in events:
                 start = event.get("startTime", "")
                 if not start.startswith(today):
