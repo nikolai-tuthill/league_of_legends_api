@@ -184,7 +184,7 @@ function toggleMute() {
 }
 
 // --- Notification state ---
-let prevKillState = {};   // `map${num}_${code}` -> kills
+let prevPlayerKills = {};  // `map${num}_${playerName}` -> kills
 let prevLiveMaps = new Set();
 
 function checkNotifications(data, isFirstLoad=false) {
@@ -203,14 +203,17 @@ function checkNotifications(data, isFirstLoad=false) {
     for (const g of data.games) {
       if (!g.live || !g.teams) continue;
       for (const team of g.teams) {
-        const key = `map${g.number}_${team.code}`;
-        const prev = prevKillState[key] ?? null;
-        const curr = team.total_kills ?? 0;
-        if (prev !== null && curr > prev) {
-          const diff = curr - prev;
-          const color = team.side === 'blue' ? '#4fc3f7' : '#ef5350';
-          showToast(`${team.code} +${diff} kill${diff > 1 ? 's' : ''} (Map ${g.number})`, color, 4000);
-          playBeep(team.side === 'blue' ? 660 : 440, 150);
+        if (!team.players) continue;
+        for (const player of team.players) {
+          const key = `map${g.number}_${player.name}`;
+          const prev = prevPlayerKills[key] ?? null;
+          const curr = player.kills ?? 0;
+          if (prev !== null && curr > prev) {
+            const diff = curr - prev;
+            const color = team.side === 'blue' ? '#4fc3f7' : '#ef5350';
+            showToast(`${player.name} +${diff} kill${diff > 1 ? 's' : ''} (Map ${g.number})`, color, 4000);
+            playBeep(team.side === 'blue' ? 660 : 440, 150);
+          }
         }
       }
     }
@@ -220,7 +223,10 @@ function checkNotifications(data, isFirstLoad=false) {
   for (const g of data.games) {
     if (!g.live || !g.teams) continue;
     for (const team of g.teams) {
-      prevKillState[`map${g.number}_${team.code}`] = team.total_kills ?? 0;
+      if (!team.players) continue;
+      for (const player of team.players) {
+        prevPlayerKills[`map${g.number}_${player.name}`] = player.kills ?? 0;
+      }
     }
   }
 }
@@ -361,7 +367,7 @@ async function fetchBoxScore(){
 async function openModal(eventId, titleText, seriesText, isLive){
   modalEventId = eventId;
   activeTabId = null;
-  prevKillState = {};
+  prevPlayerKills = {};
   prevLiveMaps = new Set();
   if(liveInterval){ clearInterval(liveInterval); liveInterval = null; }
 
@@ -397,7 +403,7 @@ async function openModal(eventId, titleText, seriesText, isLive){
   checkNotifications(data, true);
 
   if(isLive || data.live){
-    liveInterval = setInterval(fetchBoxScore, 30000);
+    liveInterval = setInterval(fetchBoxScore, 15000);
   }
 }
 
@@ -406,7 +412,7 @@ function closeModal(){
   if(liveInterval){ clearInterval(liveInterval); liveInterval = null; }
   modalEventId = null;
   activeTabId = null;
-  prevKillState = {};
+  prevPlayerKills = {};
   prevLiveMaps = new Set();
 }
 
