@@ -307,7 +307,8 @@ function renderBoxScore(data){
   const targetTab = liveMapId && !prevTabWasLive ? liveMapId : (prevTab || 'map1');
 
   let tabsHtml = '', contentsHtml = '';
-  data.games.forEach((g, i) => {
+  const gamesToShow = isLive ? data.games : data.games.filter(g => g.state !== 'unstarted');
+  gamesToShow.forEach((g, i) => {
     const id = `map${g.number}`;
     const isMapLive = g.live;
     const defaultActive = targetTab === id || (!prevTab && i === 0 && !liveMapId);
