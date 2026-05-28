@@ -359,7 +359,7 @@ async def get_box_score(event_id: str) -> dict:
     # Show aggregate tab based on how many games are completed, but only
     # aggregate games that have actual player data (non-empty teams).
     # This prevents blank tabs when early games errored but later ones didn't.
-    if best_of >= 3 and len(all_completed) >= 2:
+    if best_of == 3 and len(all_completed) >= 2:
         agg = _aggregate_players(with_teams[:2])
         if agg:
             combined["maps_1_2"] = agg
