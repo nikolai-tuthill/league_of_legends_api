@@ -68,6 +68,7 @@ HTML = """<!DOCTYPE html>
   .team-box{background:#08071a;border:1px solid #2a2450;border-radius:8px;overflow:hidden}
   .team-box-header{padding:10px 14px;font-weight:700;font-size:.85rem;
     display:flex;align-items:center;justify-content:space-between;background:#0e0c22}
+  .team-kills{font-size:.75rem;color:#8b7aff;font-weight:700;letter-spacing:.5px}
   .win-badge{font-size:.65rem;background:#7dff89;color:#08071a;padding:2px 8px;border-radius:4px;font-weight:800}
   .loss-badge{font-size:.65rem;background:#3a2040;color:#e05c8a;padding:2px 8px;border-radius:4px;font-weight:800;border:1px solid #e05c8a}
   table{width:100%;border-collapse:collapse;font-size:.78rem}
@@ -80,12 +81,29 @@ HTML = """<!DOCTYPE html>
   .loading-box{text-align:center;padding:32px;color:#5c5490}
   .error-box{text-align:center;padding:32px;color:#e05c8a;font-size:.85rem}
   .not-played{text-align:center;padding:24px;color:#3d3660;font-size:.85rem}
+
+  /* Toast notifications */
+  #toast-container{position:fixed;top:20px;right:20px;z-index:200;display:flex;flex-direction:column;gap:8px;pointer-events:none;width:260px}
+  .toast{background:#15122e;border:1px solid #2a2450;border-left:3px solid #8b7aff;border-radius:6px;
+    padding:10px 14px;font-size:.78rem;color:#e2dfff;opacity:0;transform:translateX(20px);
+    transition:opacity .25s,transform .25s;pointer-events:auto}
+  .toast.toast-in{opacity:1;transform:translateX(0)}
+
+  /* Mute toggle */
+  #mute-btn{position:fixed;bottom:20px;right:20px;z-index:200;background:#15122e;
+    border:1px solid #2a2450;border-radius:6px;color:#5c5490;font-size:.75rem;
+    padding:6px 12px;cursor:pointer;transition:all .15s}
+  #mute-btn:hover{border-color:#6250F8;color:#e2dfff}
+  #mute-btn.muted{color:#e05c8a;border-color:#e05c8a}
 </style>
 </head>
 <body>
 <h1>LoL Esports Scoreboard</h1>
 <div id="date"></div>
 <div id="content"><div id="loading">Loading matches…</div></div>
+
+<div id="toast-container"></div>
+<button id="mute-btn" onclick="toggleMute()">Sound: On</button>
 
 <div class="modal-bg" id="modal-bg">
   <div class="modal">
@@ -118,6 +136,94 @@ let ddVersion = '15.10.1';
 
 document.getElementById('date').textContent = new Date().toLocaleDateString('en-US',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 
+// --- Audio ---
+const audioCtx = typeof AudioContext !== 'undefined' ? new AudioContext() : (typeof webkitAudioContext !== 'undefined' ? new webkitAudioContext() : null);
+let muteAudio = false;
+
+// Resume AudioContext on first user interaction (browsers require a gesture)
+document.addEventListener('click', () => {
+  if (audioCtx?.state === 'suspended') audioCtx.resume();
+}, {once: true});
+
+function playBeep(freq=440, duration=200, volume=0.18) {
+  if (!audioCtx || muteAudio) return;
+  try {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration / 1000);
+    osc.start(audioCtx.currentTime);
+    osc.stop(audioCtx.currentTime + duration / 1000);
+  } catch(e) {}
+}
+
+function showToast(msg, color='#8b7aff', autoClose=4000) {
+  const container = document.getElementById('toast-container');
+  const toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.style.borderLeftColor = color;
+  toast.textContent = msg;
+  container.appendChild(toast);
+  requestAnimationFrame(() => requestAnimationFrame(() => toast.classList.add('toast-in')));
+  setTimeout(() => {
+    toast.classList.remove('toast-in');
+    setTimeout(() => toast.remove(), 300);
+  }, autoClose);
+}
+
+function toggleMute() {
+  muteAudio = !muteAudio;
+  const btn = document.getElementById('mute-btn');
+  btn.textContent = muteAudio ? 'Sound: Off' : 'Sound: On';
+  btn.classList.toggle('muted', muteAudio);
+  if (!muteAudio && audioCtx?.state === 'suspended') audioCtx.resume();
+}
+
+// --- Notification state ---
+let prevKillState = {};   // `map${num}_${code}` -> kills
+let prevLiveMaps = new Set();
+
+function checkNotifications(data, isFirstLoad=false) {
+  if (!data.live) return;
+  const nowLiveMaps = new Set(data.games.filter(g => g.live).map(g => g.number));
+
+  if (!isFirstLoad) {
+    for (const num of nowLiveMaps) {
+      if (!prevLiveMaps.has(num)) {
+        const g = data.games.find(g => g.number === num);
+        const label = g?.teams?.map(t => t.code).join(' vs ') || '';
+        showToast(`Map ${num} started${label ? ': ' + label : ''}`, '#8b7aff', 6000);
+        playBeep(880, 300);
+      }
+    }
+    for (const g of data.games) {
+      if (!g.live || !g.teams) continue;
+      for (const team of g.teams) {
+        const key = `map${g.number}_${team.code}`;
+        const prev = prevKillState[key] ?? null;
+        const curr = team.total_kills ?? 0;
+        if (prev !== null && curr > prev) {
+          const diff = curr - prev;
+          const color = team.side === 'blue' ? '#4fc3f7' : '#ef5350';
+          showToast(`${team.code} +${diff} kill${diff > 1 ? 's' : ''} (Map ${g.number})`, color, 4000);
+          playBeep(team.side === 'blue' ? 660 : 440, 150);
+        }
+      }
+    }
+  }
+
+  prevLiveMaps = nowLiveMaps;
+  for (const g of data.games) {
+    if (!g.live || !g.teams) continue;
+    for (const team of g.teams) {
+      prevKillState[`map${g.number}_${team.code}`] = team.total_kills ?? 0;
+    }
+  }
+}
+
 function fmtDatetime(iso){
   const d = new Date(iso);
   return d.toLocaleDateString('en-US',{month:'short',day:'numeric'}) + ' · ' + d.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
@@ -147,6 +253,9 @@ function teamBox(team, statsAvailable=true){
   let badge = '';
   if (team.win === true) badge = '<span class="win-badge">WIN</span>';
   else if (team.win === false) badge = '<span class="loss-badge">LOSS</span>';
+  const killsTag = (team.total_kills != null)
+    ? `<span class="team-kills">${team.total_kills}K</span>`
+    : '';
   const rows = team.players?.length
     ? team.players.map(p => playerRow(p, statsAvailable)).join('')
     : '<tr><td colspan="3" style="text-align:center;color:#3d3660;padding:16px">No data</td></tr>';
@@ -154,7 +263,10 @@ function teamBox(team, statsAvailable=true){
     ? `<div style="font-size:11px;color:#3d3660;text-align:center;padding:4px 0 2px">Live stats not tracked for this game</div>`
     : '';
   return `<div class="team-box">
-    <div class="team-box-header"><span>${team.code} — ${team.name}</span>${badge}</div>
+    <div class="team-box-header">
+      <span>${team.code} — ${team.name}</span>
+      <div style="display:flex;align-items:center;gap:8px">${killsTag}${badge}</div>
+    </div>
     ${notice}
     <table>
       <thead><tr><th></th><th>Player</th><th>K/D/A</th></tr></thead>
@@ -186,19 +298,17 @@ function renderBoxScore(data){
   const body = document.getElementById('modal-body');
   const prevTab = activeTabId;
 
-  // Auto-follow the live game: if the live game changed (or none was selected),
-  // switch to whichever game is currently in progress.
-  const liveGameId = data.games.find(g => g.live) ? `game${data.games.find(g => g.live).number}` : null;
-  const prevTabWasLive = prevTab && data.games.some(g => g.live && `game${g.number}` === prevTab);
-  const targetTab = liveGameId && !prevTabWasLive ? liveGameId : (prevTab || 'game1');
+  const liveMapId = data.games.find(g => g.live) ? `map${data.games.find(g => g.live).number}` : null;
+  const prevTabWasLive = prevTab && data.games.some(g => g.live && `map${g.number}` === prevTab);
+  const targetTab = liveMapId && !prevTabWasLive ? liveMapId : (prevTab || 'map1');
 
   let tabsHtml = '', contentsHtml = '';
   data.games.forEach((g, i) => {
-    const id = `game${g.number}`;
-    const isGameLive = g.live;
-    const defaultActive = targetTab === id || (!prevTab && i === 0 && !liveGameId);
-    tabsHtml += `<button class="tab${defaultActive?' active':''}${isGameLive?' live-tab':''}" data-tab="${id}" onclick="setTab('${id}')">
-      Game ${g.number}${isGameLive?' ●':''}
+    const id = `map${g.number}`;
+    const isMapLive = g.live;
+    const defaultActive = targetTab === id || (!prevTab && i === 0 && !liveMapId);
+    tabsHtml += `<button class="tab${defaultActive?' active':''}${isMapLive?' live-tab':''}" data-tab="${id}" onclick="setTab('${id}')">
+      Map ${g.number}${isMapLive?' ●':''}
     </button>`;
     const statsAvailable = g.stats_available !== false;
     const inner = (g.state==='completed'||g.state==='inProgress') && g.teams?.length
@@ -234,7 +344,7 @@ async function fetchBoxScore(){
     const data = await res.json();
     if(!res.ok) throw new Error(data.detail||'API error');
     renderBoxScore(data);
-    // Keep polling if still live
+    checkNotifications(data);
     if(!data.live && liveInterval){
       clearInterval(liveInterval);
       liveInterval = null;
@@ -247,6 +357,8 @@ async function fetchBoxScore(){
 async function openModal(eventId, titleText, seriesText, isLive){
   modalEventId = eventId;
   activeTabId = null;
+  prevKillState = {};
+  prevLiveMaps = new Set();
   if(liveInterval){ clearInterval(liveInterval); liveInterval = null; }
 
   document.getElementById('modal-title').textContent = titleText;
@@ -278,8 +390,8 @@ async function openModal(eventId, titleText, seriesText, isLive){
   }
 
   renderBoxScore(data);
+  checkNotifications(data, true);
 
-  // Auto-refresh every 30s while match is live
   if(isLive || data.live){
     liveInterval = setInterval(fetchBoxScore, 30000);
   }
@@ -290,6 +402,8 @@ function closeModal(){
   if(liveInterval){ clearInterval(liveInterval); liveInterval = null; }
   modalEventId = null;
   activeTabId = null;
+  prevKillState = {};
+  prevLiveMaps = new Set();
 }
 
 document.getElementById('modal-bg').addEventListener('click', e => {
@@ -315,8 +429,6 @@ async function load(){
       html += `<div class="league-group"><div class="league-title">${league}</div>`;
       for(const m of lms){
         const isLive = m.state==='inProgress';
-        // Treat as done if the API says completed OR if wins are recorded
-        // (some leagues e.g. LCK Challengers leave state as "unstarted" after games finish)
         const hasWins = m.team_a.wins > 0 || m.team_b.wins > 0;
         const isDone = m.state==='completed' || (!isLive && hasWins);
         const aWin = isDone && m.team_a.wins > m.team_b.wins;
