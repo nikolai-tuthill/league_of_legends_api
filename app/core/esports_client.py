@@ -210,76 +210,87 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
     return teams_out
 
 
+async def _resolve_league_ids() -> dict[str, str]:
+    """
+    Fetch current league IDs from getLeagues and match to our desired leagues
+    by name or slug. Falls back to the hardcoded LEAGUES values for any miss.
+    """
+    our_names = {k.lower(): k for k in LEAGUES}
+    # Build slug variants: "LCK CL" -> "lck-cl", "Prime League" -> "prime-league"
+    our_slugs = {k.lower().replace(" ", "-"): k for k in LEAGUES}
+
+    resolved = dict(LEAGUES)
+    try:
+        data = await _get(f"{ESPORTS_BASE}/getLeagues", {"hl": "en-US"})
+        for league in data.get("data", {}).get("leagues", []):
+            name_lower = league.get("name", "").lower()
+            slug = league.get("slug", "").lower()
+            lid = league.get("id", "")
+            matched = our_names.get(name_lower) or our_slugs.get(slug)
+            if matched and lid:
+                resolved[matched] = lid
+    except Exception:
+        pass
+    return resolved
+
+
 async def get_today_matches() -> list[dict]:
     today = datetime.now(timezone.utc).date().isoformat()
-
-    # Match by both league ID (for speed) and lowercase name (for resilience to ID changes).
-    league_ids = set(LEAGUES.values())
-    league_names_lower = {k.lower() for k in LEAGUES}
-
-    # Fetch the global schedule (no leagueId) so we're not blocked by stale per-league IDs.
-    # The cursor starts at "now", so upcoming events are on the first page and
-    # live/completed games have shifted to older pages — paginate backward until
-    # we find events from before today (max 6 pages total).
-    all_events: list[dict] = []
-    seen_ids: set[str] = set()
-    params: dict = {"hl": "en-US"}
-
-    for _ in range(6):
-        try:
-            data = await _get(f"{ESPORTS_BASE}/getSchedule", params)
-            schedule = data.get("data", {}).get("schedule", {})
-            events = schedule.get("events", [])
-            passed_today = False
-            for e in events:
-                start = e.get("startTime", "")
-                if start < today:
-                    passed_today = True
-                    continue
-                if not start.startswith(today):
-                    continue
-                mid = e.get("match", {}).get("id", "")
-                if mid in seen_ids:
-                    continue
-                league = e.get("league", {})
-                if league.get("id") not in league_ids and league.get("name", "").lower() not in league_names_lower:
-                    continue
-                seen_ids.add(mid)
-                all_events.append(e)
-            if passed_today:
-                break
-            older_token = schedule.get("pages", {}).get("older")
-            if not older_token:
-                break
-            params = {"hl": "en-US", "pageToken": older_token}
-        except Exception:
-            break
-
+    # Use live league IDs from the API; fall back to hardcoded for any misses.
+    league_ids = await _resolve_league_ids()
     results = []
-    for event in all_events:
-        match = event.get("match", {})
-        teams = match.get("teams", [])
-        if len(teams) < 2:
+    seen_ids: set[str] = set()
+
+    for league_name, league_id in league_ids.items():
+        try:
+            params: dict = {"hl": "en-US", "leagueId": league_id}
+            # Paginate backward until we find an event before today (max 5 pages).
+            for _ in range(5):
+                data = await _get(f"{ESPORTS_BASE}/getSchedule", params)
+                schedule = data.get("data", {}).get("schedule", {})
+                events = schedule.get("events", [])
+                passed_today = False
+                for event in events:
+                    start = event.get("startTime", "")
+                    if start < today:
+                        passed_today = True
+                        continue
+                    if not start.startswith(today):
+                        continue
+                    mid = event.get("match", {}).get("id", "")
+                    if mid in seen_ids:
+                        continue
+                    seen_ids.add(mid)
+                    match = event.get("match", {})
+                    teams = match.get("teams", [])
+                    if len(teams) < 2:
+                        continue
+                    strategy = match.get("strategy", {})
+                    results.append({
+                        "event_id": match.get("id", ""),
+                        "league": event.get("league", {}).get("name", league_name),
+                        "start_time": start,
+                        "state": event.get("state", "unstarted"),
+                        "best_of": strategy.get("count", 1),
+                        "team_a": {
+                            "name": teams[0].get("name", ""),
+                            "code": teams[0].get("code", ""),
+                            "wins": teams[0].get("result", {}).get("gameWins", 0),
+                        },
+                        "team_b": {
+                            "name": teams[1].get("name", ""),
+                            "code": teams[1].get("code", ""),
+                            "wins": teams[1].get("result", {}).get("gameWins", 0),
+                        },
+                    })
+                if passed_today:
+                    break
+                older_token = schedule.get("pages", {}).get("older")
+                if not older_token:
+                    break
+                params = {"hl": "en-US", "leagueId": league_id, "pageToken": older_token}
+        except Exception:
             continue
-        strategy = match.get("strategy", {})
-        start = event.get("startTime", "")
-        results.append({
-            "event_id": match.get("id", ""),
-            "league": event.get("league", {}).get("name", ""),
-            "start_time": start,
-            "state": event.get("state", "unstarted"),
-            "best_of": strategy.get("count", 1),
-            "team_a": {
-                "name": teams[0].get("name", ""),
-                "code": teams[0].get("code", ""),
-                "wins": teams[0].get("result", {}).get("gameWins", 0),
-            },
-            "team_b": {
-                "name": teams[1].get("name", ""),
-                "code": teams[1].get("code", ""),
-                "wins": teams[1].get("result", {}).get("gameWins", 0),
-            },
-        })
 
     results.sort(key=lambda x: x["start_time"])
     return results
@@ -435,37 +446,17 @@ async def debug_event(event_id: str) -> dict:
 
 
 async def debug_schedule() -> dict:
-    """Return raw league names/IDs/slugs from the global schedule for today."""
-    today = datetime.now(timezone.utc).date().isoformat()
-    leagues_seen: dict[str, dict] = {}
-    params: dict = {"hl": "en-US"}
-    for page in range(4):
-        try:
-            data = await _get(f"{ESPORTS_BASE}/getSchedule", params)
-            schedule = data.get("data", {}).get("schedule", {})
-            events = schedule.get("events", [])
-            passed = False
-            for e in events:
-                start = e.get("startTime", "")
-                league = e.get("league", {})
-                lid = league.get("id", "")
-                if lid not in leagues_seen:
-                    leagues_seen[lid] = {
-                        "id": lid,
-                        "name": league.get("name", ""),
-                        "slug": league.get("slug", ""),
-                        "today_events": 0,
-                    }
-                if start.startswith(today):
-                    leagues_seen[lid]["today_events"] += 1
-                if start < today:
-                    passed = True
-            if passed:
-                break
-            older = schedule.get("pages", {}).get("older")
-            if not older:
-                break
-            params = {"hl": "en-US", "pageToken": older}
-        except Exception as e:
-            return {"error": str(e), "page": page}
-    return {"today": today, "leagues": list(leagues_seen.values())}
+    """Show all leagues from getLeagues and which IDs we resolved for each."""
+    resolved = await _resolve_league_ids()
+    try:
+        data = await _get(f"{ESPORTS_BASE}/getLeagues", {"hl": "en-US"})
+        all_leagues = [
+            {"id": l.get("id"), "name": l.get("name"), "slug": l.get("slug")}
+            for l in data.get("data", {}).get("leagues", [])
+        ]
+    except Exception as e:
+        all_leagues = [{"error": str(e)}]
+    return {
+        "resolved_ids": resolved,
+        "all_leagues_from_api": all_leagues,
+    }
