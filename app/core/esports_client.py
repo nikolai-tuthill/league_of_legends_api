@@ -286,10 +286,18 @@ async def get_box_score(event_id: str) -> dict:
                 await asyncio.sleep(1)
             is_live = state == "inProgress"
             teams_out = await _get_game_stats(game["id"], teams_by_id, is_live=is_live, ref_ts=ref_ts)
-            stats_available = any(
-                p.get("kills", 0) + p.get("deaths", 0) + p.get("assists", 0) > 0
-                for team in teams_out for p in team.get("players", [])
-            )
+            all_players = [p for team in teams_out for p in team.get("players", [])]
+            if is_live:
+                # For live games, stats are available if we have any player data at all.
+                # KDA starts at 0 legitimately; hiding it would be wrong.
+                stats_available = bool(all_players)
+            else:
+                # For completed games, 0/0/0 across the board means the feed
+                # returned no meaningful data, so flag it as unavailable.
+                stats_available = any(
+                    p.get("kills", 0) + p.get("deaths", 0) + p.get("assists", 0) > 0
+                    for p in all_players
+                )
             games_out.append({
                 "number": number, "state": state, "teams": teams_out,
                 "live": is_live, "stats_available": stats_available,
