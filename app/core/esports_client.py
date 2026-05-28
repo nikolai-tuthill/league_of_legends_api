@@ -204,7 +204,7 @@ async def get_today_matches() -> list[dict]:
                 strategy = match.get("strategy", {})
                 results.append({
                     "event_id": match.get("id", ""),
-                    "league": league_name,
+                    "league": event.get("league", {}).get("name", league_name),
                     "start_time": start,
                     "state": event.get("state", "unstarted"),
                     "best_of": strategy.get("count", 1),
@@ -275,7 +275,7 @@ async def get_box_score(event_id: str) -> dict:
         except Exception as e:
             games_out.append({"number": number, "state": state, "teams": [], "error": str(e)})
 
-    completed = [g for g in games_out if g["state"] == "completed" and g.get("teams")]
+    completed = [g for g in games_out if g["state"] == "completed"]
     combined: dict[str, list] = {}
     if best_of >= 3 and len(completed) >= 2:
         combined["maps_1_2"] = _aggregate_players(completed[:2])
