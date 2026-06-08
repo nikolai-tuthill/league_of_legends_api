@@ -309,11 +309,13 @@ async def get_today_matches() -> list[dict]:
                             "name": teams[0].get("name", ""),
                             "code": teams[0].get("code", ""),
                             "wins": teams[0].get("result", {}).get("gameWins", 0),
+                            "outcome": teams[0].get("result", {}).get("outcome", ""),
                         },
                         "team_b": {
                             "name": teams[1].get("name", ""),
                             "code": teams[1].get("code", ""),
                             "wins": teams[1].get("result", {}).get("gameWins", 0),
+                            "outcome": teams[1].get("result", {}).get("outcome", ""),
                         },
                     })
                 if passed_today:
