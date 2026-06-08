@@ -440,10 +440,12 @@ async function load(){
       html += `<div class="league-group"><div class="league-title">${league}</div>`;
       for(const m of lms){
         const isLive = m.state==='inProgress';
-        const hasWins = m.team_a.wins > 0 || m.team_b.wins > 0;
+        const aOutcomeWin = m.team_a.outcome === 'win';
+        const bOutcomeWin = m.team_b.outcome === 'win';
+        const hasWins = m.team_a.wins > 0 || m.team_b.wins > 0 || aOutcomeWin || bOutcomeWin;
         const isDone = m.state==='completed' || (!isLive && hasWins);
-        const aWin = isDone && m.team_a.wins > m.team_b.wins;
-        const bWin = isDone && m.team_b.wins > m.team_a.wins;
+        const aWin = isDone && (m.team_a.wins > m.team_b.wins || (m.team_a.wins === m.team_b.wins && aOutcomeWin));
+        const bWin = isDone && (m.team_b.wins > m.team_a.wins || (m.team_a.wins === m.team_b.wins && bOutcomeWin));
         const boLabel = m.best_of > 1 ? `BO${m.best_of}` : '';
         html += `<div class="match ${isLive?'live':isDone?'completed':''}"
           onclick="openModal('${m.event_id}','${m.team_a.code} vs ${m.team_b.code}','${boLabel} · ${m.league}',${isLive})">
