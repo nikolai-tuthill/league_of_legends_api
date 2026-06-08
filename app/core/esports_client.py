@@ -18,6 +18,7 @@ LEAGUES: dict[str, str] = {
     "LES":             "105266074488398661",
     "LCP":             "113476371197627891",
     "CBLoL":           "98767991332355509",
+    "EMEA Masters":    "0",
 }
 
 ROLE_ORDER: dict[str, int] = {
