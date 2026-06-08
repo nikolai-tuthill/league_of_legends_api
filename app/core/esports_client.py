@@ -134,35 +134,65 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                 continue
     else:
         final_frames = frames
-        # Anchor: prefer first-frame timestamp; fall back to caller-supplied estimate
-        anchor = frames[0].get("rfc460Timestamp", "") if frames else (ref_ts or "")
-        if anchor:
+        # For recently completed games, try the same now-based lookbacks used for
+        # live games first. This avoids a kill-count regression when the game state
+        # flips to completed: the live feed was fetched at now-Ns and showed the
+        # correct final state; repeating that lookup immediately after completion
+        # returns the same frames. For older games all lookbacks return empty and
+        # we fall through to the anchor-based seek.
+        now = datetime.now(timezone.utc)
+        now_rounded = now.replace(second=(now.second // 10) * 10, microsecond=0)
+        found_recent = False
+        for lookback_sec in [90, 150, 240, 360, 600, 900]:
             try:
-                dt = datetime.fromisoformat(anchor.replace("Z", "+00:00"))
-                # Riot's livestats API requires startingTime rounded to 10s intervals.
-                dt = dt.replace(second=(dt.second // 10) * 10, microsecond=0)
-                # Start with large offsets (past game end) so the API returns the
-                # final ~10 frames rather than mid-game frames. Fall back to smaller
-                # offsets only if the large ones return empty (very short games).
-                for offset_min in [60, 45, 35, 25]:
-                    try:
-                        end_time = (dt + timedelta(minutes=offset_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        seek_window = await _get_window(game_id, end_time)
-                        seek_frames = seek_window.get("frames", [])
-                        if not seek_frames:
-                            continue
-                        last_seek = seek_frames[-1]
-                        total_kills = (
-                            last_seek.get("blueTeam", {}).get("totalKills", 0)
-                            + last_seek.get("redTeam", {}).get("totalKills", 0)
-                        )
-                        if total_kills > 0:
-                            final_frames = seek_frames
-                            break
-                    except Exception:
-                        continue
+                recent_ts = now_rounded - timedelta(seconds=lookback_sec)
+                recent_window = await _get_window(
+                    game_id, recent_ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+                )
+                recent_frames = recent_window.get("frames", [])
+                if recent_frames:
+                    last = recent_frames[-1]
+                    total = (
+                        last.get("blueTeam", {}).get("totalKills", 0)
+                        + last.get("redTeam", {}).get("totalKills", 0)
+                    )
+                    if total > 0:
+                        final_frames = recent_frames
+                        found_recent = True
+                    break  # First non-empty lookback is the most recent; stop here
             except Exception:
-                pass
+                continue
+
+        if not found_recent:
+            # Anchor: prefer first-frame timestamp; fall back to caller-supplied estimate
+            anchor = frames[0].get("rfc460Timestamp", "") if frames else (ref_ts or "")
+            if anchor:
+                try:
+                    dt = datetime.fromisoformat(anchor.replace("Z", "+00:00"))
+                    # Riot's livestats API requires startingTime rounded to 10s intervals.
+                    dt = dt.replace(second=(dt.second // 10) * 10, microsecond=0)
+                    # Start with large offsets (past game end) so the API returns the
+                    # final ~10 frames rather than mid-game frames. Fall back to smaller
+                    # offsets only if the large ones return empty (very short games).
+                    for offset_min in [60, 45, 35, 25]:
+                        try:
+                            end_time = (dt + timedelta(minutes=offset_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                            seek_window = await _get_window(game_id, end_time)
+                            seek_frames = seek_window.get("frames", [])
+                            if not seek_frames:
+                                continue
+                            last_seek = seek_frames[-1]
+                            total_kills = (
+                                last_seek.get("blueTeam", {}).get("totalKills", 0)
+                                + last_seek.get("redTeam", {}).get("totalKills", 0)
+                            )
+                            if total_kills > 0:
+                                final_frames = seek_frames
+                                break
+                        except Exception:
+                            continue
+                except Exception:
+                    pass
 
     blue_kills = 0
     red_kills = 0
