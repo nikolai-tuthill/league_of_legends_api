@@ -354,7 +354,9 @@ async def get_box_score(event_id: str) -> dict:
         number = game.get("number", 0)
         state = game.get("state", "unstarted")
 
-        if state not in ("completed", "inProgress"):
+        game_id = game.get("id", "")
+
+        if state not in ("completed", "inProgress") and not (state == "unstarted" and game_id):
             games_out.append({"number": number, "state": state, "teams": []})
             continue
 
@@ -367,9 +369,17 @@ async def get_box_score(event_id: str) -> dict:
         try:
             if games_out:
                 await asyncio.sleep(1)
-            is_live = state == "inProgress"
-            teams_out = await _get_game_stats(game["id"], teams_by_id, is_live=is_live, ref_ts=ref_ts)
+            # Some leagues (e.g. EMEA Masters) don't update game state in
+            # getEventDetails even when the game is live. Treat as live and
+            # let _get_game_stats confirm via the livestats feed; if it
+            # returns no players the game truly hasn't started.
+            is_live = state in ("inProgress", "unstarted")
+            teams_out = await _get_game_stats(game_id, teams_by_id, is_live=is_live, ref_ts=ref_ts)
             all_players = [p for team in teams_out for p in team.get("players", [])]
+            if state == "unstarted" and not all_players:
+                games_out.append({"number": number, "state": "unstarted", "teams": []})
+                continue
+            effective_state = "inProgress" if state == "unstarted" else state
             if is_live:
                 stats_available = bool(all_players)
             else:
@@ -378,7 +388,7 @@ async def get_box_score(event_id: str) -> dict:
                     for p in all_players
                 )
             games_out.append({
-                "number": number, "state": state, "teams": teams_out,
+                "number": number, "state": effective_state, "teams": teams_out,
                 "live": is_live, "stats_available": stats_available,
             })
         except Exception as e:
