@@ -445,7 +445,7 @@ async function load(){
         const winsNeeded = Math.ceil(m.best_of / 2);
         const hasWins = m.team_a.wins >= winsNeeded || m.team_b.wins >= winsNeeded ||
           (m.best_of === 1 && (aOutcomeWin || bOutcomeWin));
-        const isDone = m.state==='completed' || (!isLive && hasWins);
+        const isDone = !isLive && hasWins;
         const aWin = isDone && (m.team_a.wins > m.team_b.wins || (m.team_a.wins === m.team_b.wins && aOutcomeWin));
         const bWin = isDone && (m.team_b.wins > m.team_a.wins || (m.team_a.wins === m.team_b.wins && bOutcomeWin));
         const boLabel = m.best_of > 1 ? `BO${m.best_of}` : '';
