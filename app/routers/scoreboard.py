@@ -442,7 +442,9 @@ async function load(){
         const isLive = m.state==='inProgress';
         const aOutcomeWin = m.team_a.outcome === 'win';
         const bOutcomeWin = m.team_b.outcome === 'win';
-        const hasWins = m.team_a.wins > 0 || m.team_b.wins > 0 || aOutcomeWin || bOutcomeWin;
+        const winsNeeded = Math.ceil(m.best_of / 2);
+        const hasWins = m.team_a.wins >= winsNeeded || m.team_b.wins >= winsNeeded ||
+          (m.best_of === 1 && (aOutcomeWin || bOutcomeWin));
         const isDone = m.state==='completed' || (!isLive && hasWins);
         const aWin = isDone && (m.team_a.wins > m.team_b.wins || (m.team_a.wins === m.team_b.wins && aOutcomeWin));
         const bWin = isDone && (m.team_b.wins > m.team_a.wins || (m.team_a.wins === m.team_b.wins && bOutcomeWin));
