@@ -318,8 +318,9 @@ function renderBoxScore(data){
   const prevTab = activeTabId;
 
   const liveMapId = data.games.find(g => g.live) ? `map${data.games.find(g => g.live).number}` : null;
-  const prevTabWasLive = prevTab && data.games.some(g => g.live && `map${g.number}` === prevTab);
-  const targetTab = liveMapId && !prevTabWasLive ? liveMapId : (prevTab || 'map1');
+  // Only auto-select the live map on first render (prevTab null); once the user
+  // has chosen a tab (including aggregate tabs) always respect that selection.
+  const targetTab = prevTab || liveMapId || 'map1';
 
   let tabsHtml = '', contentsHtml = '';
   const gamesToShow = isLive ? data.games : data.games.filter(g => g.state !== 'unstarted');
