@@ -348,6 +348,17 @@ function setTab(id){
   activateTab(id);
 }
 
+function markCardLive(eventId) {
+  const card = document.querySelector(`.match[data-event-id="${eventId}"]`);
+  if (!card || card.classList.contains('live')) return;
+  card.classList.add('live');
+  card.classList.remove('completed');
+  const status = card.querySelector('.match-status');
+  if (status) { status.textContent = '● LIVE'; status.classList.add('live'); }
+  const sep = card.querySelector('.score-sep');
+  if (sep) sep.textContent = ':';
+}
+
 async function fetchBoxScore(){
   if(!modalEventId) return;
   try {
@@ -356,6 +367,7 @@ async function fetchBoxScore(){
     if(!res.ok) throw new Error(data.detail||'API error');
     renderBoxScore(data);
     checkNotifications(data);
+    if(data.live) markCardLive(modalEventId);
     if(!data.live && liveInterval){
       clearInterval(liveInterval);
       liveInterval = null;
@@ -402,6 +414,7 @@ async function openModal(eventId, titleText, seriesText, isLive){
 
   renderBoxScore(data);
   checkNotifications(data, true);
+  if(data.live) markCardLive(eventId);
 
   if(isLive || data.live){
     liveInterval = setInterval(fetchBoxScore, 15000);
@@ -449,7 +462,7 @@ async function load(){
         const aWin = isDone && (m.team_a.wins > m.team_b.wins || (m.team_a.wins === m.team_b.wins && aOutcomeWin));
         const bWin = isDone && (m.team_b.wins > m.team_a.wins || (m.team_a.wins === m.team_b.wins && bOutcomeWin));
         const boLabel = m.best_of > 1 ? `BO${m.best_of}` : '';
-        html += `<div class="match ${isLive?'live':isDone?'completed':''}"
+        html += `<div class="match ${isLive?'live':isDone?'completed':''}" data-event-id="${m.event_id}"
           onclick="openModal('${m.event_id}','${m.team_a.code} vs ${m.team_b.code}','${boLabel} · ${m.league}',${isLive})">
           <div class="team">
             <span class="team-code ${aWin?'winner':''}">${m.team_a.code}</span>
