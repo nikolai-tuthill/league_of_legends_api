@@ -127,6 +127,21 @@ HTML = """<!DOCTYPE html>
 
 <script>
 let ddVersion = '15.10.1';
+const confirmedLiveEvents = new Set();
+
+async function probeMatchLive(eventId) {
+  try {
+    const res = await fetch(`/esports/event/${eventId}/boxscore`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.live) {
+      confirmedLiveEvents.add(eventId);
+      markCardLive(eventId);
+    } else {
+      confirmedLiveEvents.delete(eventId);
+    }
+  } catch(e) {}
+}
 (async () => {
   try {
     const r = await fetch('https://ddragon.leagueoflegends.com/api/versions.json');
@@ -452,7 +467,7 @@ async function load(){
     for(const [league, lms] of Object.entries(byLeague)){
       html += `<div class="league-group"><div class="league-title">${league}</div>`;
       for(const m of lms){
-        const isLive = m.state==='inProgress';
+        const isLive = m.state==='inProgress' || confirmedLiveEvents.has(m.event_id);
         const aOutcomeWin = m.team_a.outcome === 'win';
         const bOutcomeWin = m.team_b.outcome === 'win';
         const winsNeeded = Math.ceil(m.best_of / 2);
@@ -486,6 +501,17 @@ async function load(){
       html += '</div>';
     }
     content.innerHTML = html;
+    // Probe any match that has passed its start time but isn't marked inProgress
+    // by the schedule API. Fire-and-forget; markCardLive updates the card if live.
+    const now = Date.now();
+    for (const m of matches) {
+      if (m.state !== 'inProgress' && !confirmedLiveEvents.has(m.event_id)) {
+        const startMs = new Date(m.start_time).getTime();
+        if (startMs < now && startMs > now - 4 * 3600000) {
+          probeMatchLive(m.event_id);
+        }
+      }
+    }
   } catch(e){
     document.getElementById('content').innerHTML = '<div id="error">Failed to load matches.</div>';
   }
