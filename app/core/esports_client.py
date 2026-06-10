@@ -491,6 +491,8 @@ async def debug_event(event_id: str) -> dict:
             entry["initial"] = {
                 "frame_count": len(f0),
                 "first_ts": f0[0].get("rfc460Timestamp") if f0 else None,
+                "first_game_state": f0[0].get("gameState") if f0 else None,
+                "last_game_state": f0[-1].get("gameState") if f0 else None,
                 "last_blue_kills": f0[-1].get("blueTeam", {}).get("totalKills") if f0 else None,
                 "last_red_kills": f0[-1].get("redTeam", {}).get("totalKills") if f0 else None,
             }
@@ -512,6 +514,7 @@ async def debug_event(event_id: str) -> dict:
                         sf = sw.get("frames", [])
                         seeks[f"{offset}min"] = {
                             "frames": len(sf),
+                            "game_state": sf[-1].get("gameState") if sf else None,
                             "blue_kills": sf[-1].get("blueTeam", {}).get("totalKills") if sf else None,
                             "red_kills": sf[-1].get("redTeam", {}).get("totalKills") if sf else None,
                         }
