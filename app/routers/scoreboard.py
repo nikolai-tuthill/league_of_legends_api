@@ -336,7 +336,10 @@ function renderSection(label, cssClass, matches) {
   return html + '</div>';
 }
 
+let isLoading = false;
 async function load(){
+  if (isLoading) return;
+  isLoading = true;
   try {
     const res = await fetch('/esports/schedule/today');
     const {matches} = await res.json();
@@ -345,6 +348,17 @@ async function load(){
       content.innerHTML = '<div class="no-matches">No matches in the current window.</div>';
       return;
     }
+
+    // Probe unstarted matches whose scheduled start has passed before rendering,
+    // so live state is known on the first paint. No time-window lower bound —
+    // the 4-hour limit was causing matches live for 4+ hours to stay in Upcoming.
+    const now = Date.now();
+    const candidates = matches.filter(m =>
+      m.state !== 'inProgress' &&
+      !confirmedLiveEvents.has(m.event_id) &&
+      new Date(m.start_time).getTime() < now
+    );
+    if (candidates.length) await Promise.all(candidates.map(m => probeMatchLive(m.event_id)));
 
     const live = [], upcoming = [], finished = [];
     for (const m of matches) {
@@ -363,18 +377,12 @@ async function load(){
     content.innerHTML = html || '<div class="no-matches">No matches in the current window.</div>';
 
     for (const eid of confirmedLiveEvents) markCardLive(eid);
-    // Re-probe live matches every cycle to keep the map number current
+    // Re-probe confirmed live events to keep map/kills current (non-blocking)
     for (const eid of confirmedLiveEvents) probeMatchLive(eid);
-
-    const now = Date.now();
-    for (const m of matches) {
-      if (m.state !== 'inProgress' && !confirmedLiveEvents.has(m.event_id)) {
-        const startMs = new Date(m.start_time).getTime();
-        if (startMs < now && startMs > now - 4 * 3600000) probeMatchLive(m.event_id);
-      }
-    }
   } catch(e) {
     document.getElementById('content').innerHTML = '<div id="error">Failed to load matches.</div>';
+  } finally {
+    isLoading = false;
   }
 }
 
