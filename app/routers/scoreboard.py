@@ -199,6 +199,12 @@ const confirmedLiveMap = {};    // eventId -> live map number
 const confirmedLiveKills = {};  // eventId -> {teamCode: kills}
 const confirmedLiveStart = {};  // eventId -> timestamp (ms) when first detected live
 
+let reloadTimer = null;
+function scheduleReload() {
+  if (reloadTimer) return;
+  reloadTimer = setTimeout(() => { reloadTimer = null; load(); }, 800);
+}
+
 function buildLiveStatus(eventId) {
   const mapNum = confirmedLiveMap[eventId];
   return mapNum ? `● LIVE · Map ${mapNum}` : '● LIVE';
@@ -240,6 +246,7 @@ async function probeMatchLive(eventId) {
     if (!confirmedLiveStart[eventId] && data.series_start) {
       confirmedLiveStart[eventId] = new Date(data.series_start).getTime();
     }
+    const wasLive = confirmedLiveEvents.has(eventId);
     if (data.live) {
       const liveGame = data.games?.find(g => g.live);
       if (liveGame) {
@@ -263,6 +270,8 @@ async function probeMatchLive(eventId) {
       delete confirmedLiveKills[eventId];
       // Keep confirmedLiveStart so completed cards show actual start time
     }
+    const isNowLive = confirmedLiveEvents.has(eventId);
+    if (wasLive !== isNowLive) scheduleReload();
   } catch(e) {}
 }
 
