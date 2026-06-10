@@ -450,6 +450,7 @@ async def get_box_score(event_id: str) -> dict:
         "event_id": event_id,
         "best_of": best_of,
         "live": match_live,
+        "series_decided": series_decided,
         "games": games_out,
         "combined": combined,
     }
