@@ -286,8 +286,12 @@ async def _resolve_league_ids() -> dict[str, str]:
 
 
 async def get_today_matches() -> list[dict]:
-    today = datetime.now(timezone.utc).date().isoformat()
-    # Use live league IDs from the API; fall back to hardcoded for any misses.
+    now = datetime.now(timezone.utc)
+    # Show matches from up to 12 hours ago through the next 24 hours so that
+    # late-night completed matches and early next-day matches are always visible.
+    window_start = (now - timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    window_end = (now + timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
     league_ids = await _resolve_league_ids()
     results = []
     seen_ids: set[str] = set()
@@ -295,18 +299,19 @@ async def get_today_matches() -> list[dict]:
     for league_name, league_id in league_ids.items():
         try:
             params: dict = {"hl": "en-US", "leagueId": league_id}
-            # Paginate backward until we find an event before today (max 5 pages).
             for _ in range(5):
                 data = await _get(f"{ESPORTS_BASE}/getSchedule", params)
                 schedule = data.get("data", {}).get("schedule", {})
                 events = schedule.get("events", [])
-                passed_today = False
+                passed_window = False
                 for event in events:
                     start = event.get("startTime", "")
-                    if start < today:
-                        passed_today = True
+                    if not start:
                         continue
-                    if not start.startswith(today):
+                    if start < window_start:
+                        passed_window = True
+                        continue
+                    if start > window_end:
                         continue
                     match = event.get("match") or {}
                     mid = match.get("id", "")
@@ -336,7 +341,7 @@ async def get_today_matches() -> list[dict]:
                             "outcome": teams[1].get("result", {}).get("outcome", ""),
                         },
                     })
-                if passed_today:
+                if passed_window:
                     break
                 older_token = schedule.get("pages", {}).get("older")
                 if not older_token:
