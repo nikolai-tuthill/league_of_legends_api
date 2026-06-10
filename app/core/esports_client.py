@@ -243,6 +243,20 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
     return teams_out
 
 
+_FUZZY_TOKENS: dict[str, list[str]] = {
+    "EMEA Masters": ["emea", "master"],
+}
+
+
+def _fuzzy_match_league(name_lower: str, slug: str) -> str | None:
+    """Return our LEAGUES key if name/slug contains all required tokens for a fuzzy entry."""
+    combined = f"{name_lower} {slug}"
+    for key, tokens in _FUZZY_TOKENS.items():
+        if all(t in combined for t in tokens):
+            return key
+    return None
+
+
 async def _resolve_league_ids() -> dict[str, str]:
     """
     Fetch current league IDs from getLeagues and match to our desired leagues
@@ -259,7 +273,11 @@ async def _resolve_league_ids() -> dict[str, str]:
             name_lower = league.get("name", "").lower()
             slug = league.get("slug", "").lower()
             lid = league.get("id", "")
-            matched = our_names.get(name_lower) or our_slugs.get(slug)
+            matched = (
+                our_names.get(name_lower)
+                or our_slugs.get(slug)
+                or _fuzzy_match_league(name_lower, slug)
+            )
             if matched and lid:
                 resolved[matched] = lid
     except Exception:
