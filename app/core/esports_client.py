@@ -410,6 +410,21 @@ async def get_box_score(event_id: str) -> dict:
     match = event["match"]
     best_of: int = match.get("strategy", {}).get("count", 1)
     teams_by_id = {t["id"]: {"name": t["name"], "code": t["code"]} for t in match.get("teams", [])}
+    code_to_id = {info["code"]: tid for tid, info in teams_by_id.items()}
+
+    # Extract per-game team outcomes from getEventDetails if the API provides them.
+    # These are used to override kill-based winner detection, which is unreliable
+    # for objective-focused games where the losing team may end with more kills.
+    game_api_outcomes: dict[int, dict[str, bool]] = {}
+    for g in match.get("games", []):
+        outcomes: dict[str, bool] = {}
+        for t in g.get("teams", []):
+            tid = t.get("id", "")
+            outcome = t.get("result", {}).get("outcome", "")
+            if tid and outcome in ("win", "loss"):
+                outcomes[tid] = (outcome == "win")
+        if outcomes:
+            game_api_outcomes[g.get("number", 0)] = outcomes
 
     # Use the event start time as a fallback seek anchor for games whose initial
     # window call returns empty frames. Each subsequent game is estimated to start
@@ -457,6 +472,14 @@ async def get_box_score(event_id: str) -> dict:
                 effective_state = "completed"
             else:
                 effective_state = "inProgress" if state == "unstarted" else state
+            # Override kill-based win with getEventDetails outcome when available.
+            # Kills are an unreliable winner signal for objective-focused games.
+            api_game_wins = game_api_outcomes.get(number, {})
+            if api_game_wins:
+                for team in teams_out:
+                    tid = code_to_id.get(team["code"])
+                    if tid and tid in api_game_wins:
+                        team["win"] = api_game_wins[tid]
             if is_live:
                 stats_available = bool(all_players)
             else:
