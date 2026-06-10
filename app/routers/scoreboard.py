@@ -248,6 +248,7 @@ async function probeMatchLive(eventId) {
       confirmedLiveStart[eventId] = new Date(data.series_start).getTime();
     }
     const wasLive = confirmedLiveEvents.has(eventId);
+    const wasFinished = confirmedFinishedEvents.has(eventId);
     if (data.live) {
       const liveGame = data.games?.find(g => g.live);
       if (liveGame) {
@@ -273,7 +274,8 @@ async function probeMatchLive(eventId) {
       // Keep confirmedLiveStart so completed cards show actual start time
     }
     const isNowLive = confirmedLiveEvents.has(eventId);
-    if (wasLive !== isNowLive) scheduleReload();
+    const isNowFinished = confirmedFinishedEvents.has(eventId);
+    if (wasLive !== isNowLive || wasFinished !== isNowFinished) scheduleReload();
   } catch(e) {}
 }
 
