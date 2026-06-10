@@ -115,6 +115,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
     frames = window.get("frames", [])
     game_start_ts = frames[0].get("rfc460Timestamp", "") if frames else ""
 
+    anchor_found_frames = False
     if is_live:
         # The no-startingTime call returns beginning-of-game frames, not the latest.
         # The feed has a ~2-3 min delay, so try progressively larger lookbacks until
@@ -139,7 +140,11 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
 
         # All now-based lookbacks returned empty: the game likely ended long ago but
         # getEventDetails still reports state=inProgress. Fall back to anchor-based
-        # seeking so we can detect gameState == "finished" from historical frames.
+        # seeking. If historical frames with kills are found, treat the game as
+        # finished — the feed only stops serving data when a game ends, so empty
+        # recent lookbacks + accessible historical data is a reliable end signal
+        # even when gameState never transitions to "finished" (Riot data pipeline bug).
+        anchor_found_frames = False
         if not found_live_frames:
             anchor = frames[0].get("rfc460Timestamp", "") if frames else (ref_ts or "")
             if anchor:
@@ -160,6 +165,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                             )
                             if total_kills > 0:
                                 final_frames = seek_frames
+                                anchor_found_frames = True
                                 break
                         except Exception:
                             continue
@@ -238,7 +244,15 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
         red_kills = last.get("redTeam", {}).get("totalKills", 0)
         blue_won = blue_kills > red_kills
         detected_game_state = last.get("gameState", "")
-        actually_finished = detected_game_state == "finished"
+        # anchor_found_frames is only set in the is_live branch; treat it as finished
+        # because the feed stops serving data after a game ends — empty recent lookbacks
+        # plus accessible historical data is a reliable end signal even when Riot's
+        # gameState field is stuck at "in_game" due to a data pipeline issue.
+        actually_finished = detected_game_state == "finished" or (
+            is_live and anchor_found_frames
+        )
+        if actually_finished:
+            detected_game_state = "finished"
 
         for side in ("blueTeam", "redTeam"):
             for p in last.get(side, {}).get("participants", []):
