@@ -234,13 +234,19 @@ async function probeMatchLive(eventId) {
     if (!res.ok) return;
     const data = await res.json();
     if (data.live) {
-      if (!confirmedLiveStart[eventId]) confirmedLiveStart[eventId] = Date.now();
       const liveGame = data.games?.find(g => g.live);
       if (liveGame) {
         confirmedLiveMap[eventId] = liveGame.number;
         const k = {};
         for (const t of (liveGame.teams || [])) k[t.code] = t.total_kills ?? 0;
         confirmedLiveKills[eventId] = k;
+        if (!confirmedLiveStart[eventId]) {
+          confirmedLiveStart[eventId] = liveGame.game_start
+            ? new Date(liveGame.game_start).getTime()
+            : Date.now();
+        }
+      } else if (!confirmedLiveStart[eventId]) {
+        confirmedLiveStart[eventId] = Date.now();
       }
       confirmedLiveEvents.add(eventId);
       markCardLive(eventId);

@@ -85,7 +85,7 @@ def _aggregate_players(games: list[dict]) -> list[dict]:
 
 
 async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False,
-                          ref_ts: str | None = None) -> list[dict]:
+                          ref_ts: str | None = None) -> tuple[list[dict], str]:
     """
     Fetch player stats from the livestats window endpoint.
     For live games: use latest frames (no startingTime).
@@ -113,6 +113,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
             }
 
     frames = window.get("frames", [])
+    game_start_ts = frames[0].get("rfc460Timestamp", "") if frames else ""
 
     if is_live:
         # The no-startingTime call returns beginning-of-game frames, not the latest.
@@ -240,7 +241,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
             "players": _sort_players(players),
         })
 
-    return teams_out
+    return teams_out, game_start_ts
 
 
 _FUZZY_TOKENS: dict[str, list[str]] = {
@@ -397,7 +398,7 @@ async def get_box_score(event_id: str) -> dict:
             # let _get_game_stats confirm via the livestats feed; if it
             # returns no players the game truly hasn't started.
             is_live = state in ("inProgress", "unstarted")
-            teams_out = await _get_game_stats(game_id, teams_by_id, is_live=is_live, ref_ts=ref_ts)
+            teams_out, game_start_ts = await _get_game_stats(game_id, teams_by_id, is_live=is_live, ref_ts=ref_ts)
             all_players = [p for team in teams_out for p in team.get("players", [])]
             if state == "unstarted" and not all_players:
                 games_out.append({"number": number, "state": "unstarted", "teams": []})
@@ -413,6 +414,7 @@ async def get_box_score(event_id: str) -> dict:
             games_out.append({
                 "number": number, "state": effective_state, "teams": teams_out,
                 "live": is_live, "stats_available": stats_available,
+                "game_start": game_start_ts,
             })
         except Exception as e:
             games_out.append({"number": number, "state": state, "teams": [], "error": str(e)})
