@@ -237,6 +237,9 @@ async function probeMatchLive(eventId) {
     const res = await fetch(`/esports/event/${eventId}/boxscore`);
     if (!res.ok) return;
     const data = await res.json();
+    if (!confirmedLiveStart[eventId] && data.series_start) {
+      confirmedLiveStart[eventId] = new Date(data.series_start).getTime();
+    }
     if (data.live) {
       const liveGame = data.games?.find(g => g.live);
       if (liveGame) {
@@ -244,14 +247,8 @@ async function probeMatchLive(eventId) {
         const k = {};
         for (const t of (liveGame.teams || [])) k[t.code] = t.total_kills ?? 0;
         confirmedLiveKills[eventId] = k;
-        if (!confirmedLiveStart[eventId]) {
-          confirmedLiveStart[eventId] = liveGame.game_start
-            ? new Date(liveGame.game_start).getTime()
-            : Date.now();
-        }
-      } else if (!confirmedLiveStart[eventId]) {
-        confirmedLiveStart[eventId] = Date.now();
       }
+      if (!confirmedLiveStart[eventId]) confirmedLiveStart[eventId] = Date.now();
       confirmedLiveEvents.add(eventId);
       markCardLive(eventId);
     } else if (!data.series_decided && data.games?.some(g => g.state === 'completed')) {
@@ -264,7 +261,7 @@ async function probeMatchLive(eventId) {
       confirmedLiveEvents.delete(eventId);
       delete confirmedLiveMap[eventId];
       delete confirmedLiveKills[eventId];
-      delete confirmedLiveStart[eventId];
+      // Keep confirmedLiveStart so completed cards show actual start time
     }
   } catch(e) {}
 }
@@ -298,7 +295,7 @@ function matchCard(m) {
         </div>
         ${isLive?`<div class="card-kills">${buildKillsLine(m.event_id,m.team_a.code,m.team_b.code)}</div>`:''}
         <div class="match-status ${isLive?'live':''}">${isLive?buildLiveStatus(m.event_id):isDone?'Final':boLabel}</div>
-        <div class="datetime">${isLive&&confirmedLiveStart[m.event_id]?fmtStarted(confirmedLiveStart[m.event_id]):fmtDatetime(m.start_time)}</div>
+        <div class="datetime">${confirmedLiveStart[m.event_id]?fmtStarted(confirmedLiveStart[m.event_id]):fmtDatetime(m.start_time)}</div>
       </div>
       <div class="team right">
         <span class="team-code ${bWin?'winner':''}">${m.team_b.code}</span>
@@ -504,10 +501,13 @@ function renderBoxScore(data) {
     const statsAvailable = g.stats_available !== false;
     let inner;
     if ((g.state==='completed'||g.state==='inProgress') && g.teams?.length) {
+      const mapStart = g.game_start
+        ? `<div style="text-align:center;font-size:.72rem;color:#3d3660;margin-bottom:12px">Started · ${new Date(g.game_start).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'})}</div>`
+        : '';
       const kills = g.teams.every(t => t.total_kills != null)
         ? `<div class="kills-bar">${g.teams[0].total_kills}<span class="kills-sep">—</span>${g.teams[1].total_kills}</div>`
         : '';
-      inner = kills + `<div class="game-teams">${g.teams.map(t => teamBox(t, statsAvailable)).join('')}</div>`;
+      inner = mapStart + kills + `<div class="game-teams">${g.teams.map(t => teamBox(t, statsAvailable)).join('')}</div>`;
     } else {
       inner = `<div class="not-played">Not yet played</div>`;
     }

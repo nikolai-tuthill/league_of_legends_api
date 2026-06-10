@@ -446,11 +446,14 @@ async def get_box_score(event_id: str) -> dict:
 
     match_live = any(g.get("live") for g in games_out) and not series_decided
 
+    series_start = next((g.get("game_start", "") for g in games_out if g.get("game_start")), "")
+
     return {
         "event_id": event_id,
         "best_of": best_of,
         "live": match_live,
         "series_decided": series_decided,
+        "series_start": series_start,
         "games": games_out,
         "combined": combined,
     }
