@@ -199,6 +199,7 @@ const confirmedFinishedEvents = new Set();
 const confirmedLiveMap = {};    // eventId -> live map number
 const confirmedLiveKills = {};  // eventId -> {teamCode: kills}
 const confirmedLiveStart = {};  // eventId -> timestamp (ms) when first detected live
+const confirmedSeriesWins = {}; // eventId -> {teamCode: wins} from box score (faster than schedule API)
 
 let reloadTimer = null;
 function scheduleReload() {
@@ -247,6 +248,16 @@ async function probeMatchLive(eventId) {
     if (!confirmedLiveStart[eventId] && data.series_start) {
       confirmedLiveStart[eventId] = new Date(data.series_start).getTime();
     }
+    // Cache per-map wins from box score — updated before schedule API reflects them
+    const wins = {};
+    for (const g of (data.games || [])) {
+      if (g.state === 'completed' && g.teams) {
+        for (const t of g.teams) {
+          if (t.win === true) wins[t.code] = (wins[t.code] || 0) + 1;
+        }
+      }
+    }
+    if (Object.keys(wins).length) confirmedSeriesWins[eventId] = wins;
     const wasLive = confirmedLiveEvents.has(eventId);
     const wasFinished = confirmedFinishedEvents.has(eventId);
     if (data.live) {
@@ -284,11 +295,14 @@ function matchCard(m) {
   const aOutcomeWin = m.team_a.outcome === 'win';
   const bOutcomeWin = m.team_b.outcome === 'win';
   const winsNeeded = Math.ceil(m.best_of / 2);
-  const hasWins = m.team_a.wins >= winsNeeded || m.team_b.wins >= winsNeeded ||
+  // Prefer box-score-derived wins (updated faster) over schedule API wins
+  const aWins = confirmedSeriesWins[m.event_id]?.[m.team_a.code] ?? m.team_a.wins;
+  const bWins = confirmedSeriesWins[m.event_id]?.[m.team_b.code] ?? m.team_b.wins;
+  const hasWins = aWins >= winsNeeded || bWins >= winsNeeded ||
     (m.best_of === 1 && (aOutcomeWin || bOutcomeWin));
   const isDone = confirmedFinishedEvents.has(m.event_id) || (!isLive && hasWins);
-  const aWin = isDone && (m.team_a.wins > m.team_b.wins || (m.team_a.wins === m.team_b.wins && aOutcomeWin));
-  const bWin = isDone && (m.team_b.wins > m.team_a.wins || (m.team_a.wins === m.team_b.wins && bOutcomeWin));
+  const aWin = isDone && (aWins > bWins || (aWins === bWins && aOutcomeWin));
+  const bWin = isDone && (bWins > aWins || (aWins === bWins && bOutcomeWin));
   const boLabel = m.best_of > 1 ? `BO${m.best_of}` : '';
   const title = encodeURIComponent(`${m.team_a.code} vs ${m.team_b.code}`);
   const league = encodeURIComponent(m.league);
@@ -302,9 +316,9 @@ function matchCard(m) {
       </div>
       <div class="center">
         <div class="score">
-          <span class="score-num ${aWin?'winner':''}">${isDone||isLive?m.team_a.wins:''}</span>
+          <span class="score-num ${aWin?'winner':''}">${isDone||isLive?aWins:''}</span>
           <span class="score-sep">${isDone||isLive?':':'vs'}</span>
-          <span class="score-num ${bWin?'winner':''}">${isDone||isLive?m.team_b.wins:''}</span>
+          <span class="score-num ${bWin?'winner':''}">${isDone||isLive?bWins:''}</span>
         </div>
         ${isLive?`<div class="card-kills">${buildKillsLine(m.event_id,m.team_a.code,m.team_b.code)}</div>`:''}
         <div class="match-status ${isLive?'live':''}">${isLive?buildLiveStatus(m.event_id):isDone?'Final':boLabel}</div>
@@ -537,13 +551,37 @@ function renderBoxScore(data) {
 
   if (data.combined?.maps_1_2) {
     const active = prevTab === 'agg12';
+    const aggTeams12 = data.combined.maps_1_2;
+    const wins12 = {};
+    for (const g of (data.games || [])) {
+      if (g.number <= 2 && g.state === 'completed' && g.teams) {
+        for (const t of g.teams) {
+          if (t.win === true) wins12[t.code] = (wins12[t.code] || 0) + 1;
+        }
+      }
+    }
+    const scoreRow12 = aggTeams12?.length >= 2
+      ? `<div class="kills-bar"><span style="font-size:.65rem;color:#5c5490;font-weight:400;letter-spacing:1px;text-transform:uppercase;margin-right:10px">Maps Won</span>${wins12[aggTeams12[0].code]||0}<span class="kills-sep">—</span>${wins12[aggTeams12[1].code]||0}</div>`
+      : '';
     tabsHtml += `<button class="tab aggregate${active?' active':''}" data-tab="agg12" onclick="setTab('agg12')">Maps 1+2</button>`;
-    contentsHtml += `<div class="tab-content${active?' active':''}" id="tab-agg12"><div class="game-teams">${data.combined.maps_1_2.map(t => teamBox(t)).join('')}</div></div>`;
+    contentsHtml += `<div class="tab-content${active?' active':''}" id="tab-agg12">${scoreRow12}<div class="game-teams">${aggTeams12.map(t => teamBox(t)).join('')}</div></div>`;
   }
   if (data.combined?.maps_1_3) {
     const active = prevTab === 'agg13';
+    const aggTeams13 = data.combined.maps_1_3;
+    const wins13 = {};
+    for (const g of (data.games || [])) {
+      if (g.number <= 3 && g.state === 'completed' && g.teams) {
+        for (const t of g.teams) {
+          if (t.win === true) wins13[t.code] = (wins13[t.code] || 0) + 1;
+        }
+      }
+    }
+    const scoreRow13 = aggTeams13?.length >= 2
+      ? `<div class="kills-bar"><span style="font-size:.65rem;color:#5c5490;font-weight:400;letter-spacing:1px;text-transform:uppercase;margin-right:10px">Maps Won</span>${wins13[aggTeams13[0].code]||0}<span class="kills-sep">—</span>${wins13[aggTeams13[1].code]||0}</div>`
+      : '';
     tabsHtml += `<button class="tab aggregate${active?' active':''}" data-tab="agg13" onclick="setTab('agg13')">Maps 1-3</button>`;
-    contentsHtml += `<div class="tab-content${active?' active':''}" id="tab-agg13"><div class="game-teams">${data.combined.maps_1_3.map(t => teamBox(t)).join('')}</div></div>`;
+    contentsHtml += `<div class="tab-content${active?' active':''}" id="tab-agg13">${scoreRow13}<div class="game-teams">${aggTeams13.map(t => teamBox(t)).join('')}</div></div>`;
   }
 
   document.getElementById('match-tabs').innerHTML = tabsHtml;

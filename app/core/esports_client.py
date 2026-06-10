@@ -122,6 +122,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
         final_frames = frames
         now = datetime.now(timezone.utc)
         now_rounded = now.replace(second=(now.second // 10) * 10, microsecond=0)
+        found_live_frames = False
         for lookback_sec in [90, 150, 240, 360]:
             try:
                 recent_ts = now_rounded - timedelta(seconds=lookback_sec)
@@ -131,9 +132,39 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                 recent_frames = recent_window.get("frames", [])
                 if recent_frames:
                     final_frames = recent_frames
+                    found_live_frames = True
                     break
             except Exception:
                 continue
+
+        # All now-based lookbacks returned empty: the game likely ended long ago but
+        # getEventDetails still reports state=inProgress. Fall back to anchor-based
+        # seeking so we can detect gameState == "finished" from historical frames.
+        if not found_live_frames:
+            anchor = frames[0].get("rfc460Timestamp", "") if frames else (ref_ts or "")
+            if anchor:
+                try:
+                    dt = datetime.fromisoformat(anchor.replace("Z", "+00:00"))
+                    dt = dt.replace(second=(dt.second // 10) * 10, microsecond=0)
+                    for offset_min in [60, 45, 35, 25]:
+                        try:
+                            end_time = (dt + timedelta(minutes=offset_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                            seek_window = await _get_window(game_id, end_time)
+                            seek_frames = seek_window.get("frames", [])
+                            if not seek_frames:
+                                continue
+                            last_seek = seek_frames[-1]
+                            total_kills = (
+                                last_seek.get("blueTeam", {}).get("totalKills", 0)
+                                + last_seek.get("redTeam", {}).get("totalKills", 0)
+                            )
+                            if total_kills > 0:
+                                final_frames = seek_frames
+                                break
+                        except Exception:
+                            continue
+                except Exception:
+                    pass
     else:
         final_frames = frames
         # For recently completed games, try the same now-based lookbacks used for
@@ -451,6 +482,14 @@ async def get_box_score(event_id: str) -> dict:
                 if t.get("win") is True:
                     team_wins[t["code"]] = team_wins.get(t["code"], 0) + 1
     series_decided = any(w >= wins_needed for w in team_wins.values())
+
+    # Fallback: use event-level gameWins from getEventDetails when per-game kill
+    # detection can't determine wins (e.g. livestats data expired for old games).
+    if not series_decided:
+        for t in match.get("teams", []):
+            if t.get("result", {}).get("gameWins", 0) >= wins_needed:
+                series_decided = True
+                break
 
     match_live = any(g.get("live") for g in games_out) and not series_decided
 
