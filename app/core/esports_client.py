@@ -171,6 +171,20 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                             continue
                 except Exception:
                     pass
+
+        # If all seeks returned empty but initial frames exist from 2+ hours ago,
+        # Riot's feed has fully expired for this game. Any LoL game is over by
+        # then — force anchor_found_frames so the game resolves as finished.
+        if not anchor_found_frames and frames:
+            first_ts = frames[0].get("rfc460Timestamp", "")
+            if first_ts:
+                try:
+                    game_start_dt = datetime.fromisoformat(first_ts.replace("Z", "+00:00"))
+                    elapsed = (datetime.now(timezone.utc) - game_start_dt).total_seconds()
+                    if elapsed > 7200:
+                        anchor_found_frames = True
+                except Exception:
+                    pass
     else:
         final_frames = frames
         # For recently completed games, try the same now-based lookbacks used for
@@ -410,6 +424,21 @@ async def get_box_score(event_id: str) -> dict:
     match = event["match"]
     best_of: int = match.get("strategy", {}).get("count", 1)
     teams_by_id = {t["id"]: {"name": t["name"], "code": t["code"]} for t in match.get("teams", [])}
+    code_to_id = {info["code"]: tid for tid, info in teams_by_id.items()}
+
+    # Extract per-game team outcomes from getEventDetails if the API provides them.
+    # These are used to override kill-based winner detection, which is unreliable
+    # for objective-focused games where the losing team may end with more kills.
+    game_api_outcomes: dict[int, dict[str, bool]] = {}
+    for g in match.get("games", []):
+        outcomes: dict[str, bool] = {}
+        for t in g.get("teams", []):
+            tid = t.get("id", "")
+            outcome = t.get("result", {}).get("outcome", "")
+            if tid and outcome in ("win", "loss"):
+                outcomes[tid] = (outcome == "win")
+        if outcomes:
+            game_api_outcomes[g.get("number", 0)] = outcomes
 
     # Use the event start time as a fallback seek anchor for games whose initial
     # window call returns empty frames. Each subsequent game is estimated to start
@@ -457,6 +486,14 @@ async def get_box_score(event_id: str) -> dict:
                 effective_state = "completed"
             else:
                 effective_state = "inProgress" if state == "unstarted" else state
+            # Override kill-based win with getEventDetails outcome when available.
+            # Kills are an unreliable winner signal for objective-focused games.
+            api_game_wins = game_api_outcomes.get(number, {})
+            if api_game_wins:
+                for team in teams_out:
+                    tid = code_to_id.get(team["code"])
+                    if tid and tid in api_game_wins:
+                        team["win"] = api_game_wins[tid]
             if is_live:
                 stats_available = bool(all_players)
             else:
@@ -504,6 +541,13 @@ async def get_box_score(event_id: str) -> dict:
             if t.get("result", {}).get("gameWins", 0) >= wins_needed:
                 series_decided = True
                 break
+
+    # Last resort: if every possible game in the series is completed, it must be
+    # decided — a full BO3/BO5 cannot end without a winner.
+    if not series_decided:
+        completed_count = sum(1 for g in games_out if g["state"] == "completed")
+        if completed_count >= best_of:
+            series_decided = True
 
     match_live = any(g.get("live") for g in games_out) and not series_decided
 
