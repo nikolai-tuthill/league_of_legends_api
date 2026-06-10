@@ -11,12 +11,12 @@ _SHARED_CSS = """
   *{box-sizing:border-box;margin:0;padding:0}
   body{background:#08071a;color:#e2dfff;font-family:'Segoe UI',sans-serif;padding:24px}
   h1{text-align:center;color:#8b7aff;font-size:1.6rem;margin-bottom:8px;letter-spacing:2px;text-transform:uppercase}
-  #loading,#error{text-align:center;color:#5c5490;padding:48px}
+  #loading,#error{text-align:center;color:#9088c8;padding:48px}
   #error{color:#e05c8a}
 
   .tabs{display:flex;gap:6px;margin-bottom:20px;flex-wrap:wrap}
   .tab{padding:6px 14px;border-radius:6px;border:1px solid #2a2450;background:none;
-    color:#5c5490;font-size:.8rem;cursor:pointer;transition:all .15s}
+    color:#9088c8;font-size:.8rem;cursor:pointer;transition:all .15s}
   .tab:hover{border-color:#6250F8;color:#e2dfff}
   .tab.active{background:#6250F8;border-color:#6250F8;color:#fff;font-weight:700}
   .tab.live-tab{border-color:#6250F8;color:#8b7aff}
@@ -30,19 +30,19 @@ _SHARED_CSS = """
   .team-box-header{padding:10px 14px;font-weight:700;font-size:.85rem;
     display:flex;align-items:center;justify-content:space-between;background:#0e0c22}
   .kills-bar{text-align:center;font-size:1.15rem;font-weight:700;color:#e2dfff;margin-bottom:14px;letter-spacing:1px}
-  .kills-sep{color:#3d3660;margin:0 12px;font-weight:400}
+  .kills-sep{color:#7068a0;margin:0 12px;font-weight:400}
   .win-badge{font-size:.65rem;background:#7dff89;color:#08071a;padding:2px 8px;border-radius:4px;font-weight:800}
   .loss-badge{font-size:.65rem;background:#3a2040;color:#e05c8a;padding:2px 8px;border-radius:4px;font-weight:800;border:1px solid #e05c8a}
   table{width:100%;border-collapse:collapse;font-size:.78rem}
-  th{padding:6px 10px;text-align:left;color:#3d3660;font-weight:600;border-bottom:1px solid #1e1a3a;white-space:nowrap}
+  th{padding:6px 10px;text-align:left;color:#7068a0;font-weight:600;border-bottom:1px solid #1e1a3a;white-space:nowrap}
   td{padding:5px 10px;border-bottom:1px solid #100e26;color:#c8c4f0;vertical-align:middle}
   tr:last-child td{border-bottom:none}
   tr:hover td{background:#0f0d28}
   .champ-icons{display:flex;gap:3px;align-items:center}
   .champ-icon{width:30px;height:30px;border-radius:4px;display:block;flex-shrink:0}
-  .loading-box{text-align:center;padding:32px;color:#5c5490}
+  .loading-box{text-align:center;padding:32px;color:#9088c8}
   .error-box{text-align:center;padding:32px;color:#e05c8a;font-size:.85rem}
-  .not-played{text-align:center;padding:24px;color:#3d3660;font-size:.85rem}
+  .not-played{text-align:center;padding:24px;color:#7068a0;font-size:.85rem}
 
   #toast-container{position:fixed;top:20px;right:20px;z-index:200;display:flex;flex-direction:column;gap:8px;pointer-events:none;width:260px}
   .toast{background:#15122e;border:1px solid #2a2450;border-left:3px solid #8b7aff;border-radius:6px;
@@ -51,7 +51,7 @@ _SHARED_CSS = """
   .toast.toast-in{opacity:1;transform:translateX(0)}
 
   #mute-btn{position:fixed;bottom:20px;right:20px;z-index:200;background:#15122e;
-    border:1px solid #2a2450;border-radius:6px;color:#5c5490;font-size:.75rem;
+    border:1px solid #2a2450;border-radius:6px;color:#9088c8;font-size:.75rem;
     padding:6px 12px;cursor:pointer;transition:all .15s}
   #mute-btn:hover{border-color:#6250F8;color:#e2dfff}
   #mute-btn.muted{color:#e05c8a;border-color:#e05c8a}
@@ -116,7 +116,7 @@ function champIcons(p){
   return `<div class="champ-icons">${list.filter(Boolean).map(champIcon).join('')}</div>`;
 }
 function playerRow(p, statsAvailable){
-  const kda = statsAvailable ? `${p.kills}/${p.deaths}/${p.assists}` : `<span style="color:#3d3660">—</span>`;
+  const kda = statsAvailable ? `${p.kills}/${p.deaths}/${p.assists}` : `<span style="color:#7068a0">—</span>`;
   return `<tr><td style="width:${(p.champions?.length||1)*34}px">${champIcons(p)}</td><td>${p.name||'—'}</td><td style="color:#a89fff;white-space:nowrap">${kda}</td></tr>`;
 }
 function teamBox(team, statsAvailable=true){
@@ -125,8 +125,8 @@ function teamBox(team, statsAvailable=true){
   else if (team.win === false) badge = '<span class="loss-badge">LOSS</span>';
   const rows = team.players?.length
     ? team.players.map(p => playerRow(p, statsAvailable)).join('')
-    : '<tr><td colspan="3" style="text-align:center;color:#3d3660;padding:16px">No data</td></tr>';
-  const notice = !statsAvailable ? `<div style="font-size:11px;color:#3d3660;text-align:center;padding:4px 0 2px">Live stats not tracked for this game</div>` : '';
+    : '<tr><td colspan="3" style="text-align:center;color:#7068a0;padding:16px">No data</td></tr>';
+  const notice = !statsAvailable ? `<div style="font-size:11px;color:#7068a0;text-align:center;padding:4px 0 2px">Live stats not tracked for this game</div>` : '';
   return `<div class="team-box"><div class="team-box-header"><span>${team.code} — ${team.name}</span>${badge}</div>${notice}<table><thead><tr><th></th><th>Player</th><th>K/D/A</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function activateTab(id){
@@ -148,7 +148,7 @@ _SCOREBOARD_HTML = """<!DOCTYPE html>
 <title>LoL Esports Scoreboard</title>
 <style>
 """ + _SHARED_CSS + """
-  #date{text-align:center;color:#5c5490;font-size:.85rem;margin-bottom:24px}
+  #date{text-align:center;color:#9088c8;font-size:.85rem;margin-bottom:24px}
   .league-group{margin-bottom:24px}
   .league-title{font-size:.75rem;font-weight:700;letter-spacing:3px;text-transform:uppercase;
     color:#6250F8;border-bottom:1px solid #2a2450;padding-bottom:8px;margin-bottom:12px}
@@ -156,8 +156,8 @@ _SCOREBOARD_HTML = """<!DOCTYPE html>
   .section-header{font-size:.7rem;font-weight:700;letter-spacing:3px;text-transform:uppercase;
     padding:6px 10px;border-radius:4px;display:inline-block;margin-bottom:16px}
   .section-header.live{background:rgba(98,80,248,.15);color:#8b7aff;border:1px solid #6250F8}
-  .section-header.upcoming{background:rgba(92,84,144,.1);color:#5c5490;border:1px solid #2a2450}
-  .section-header.finished{background:rgba(30,26,58,.5);color:#3d3660;border:1px solid #1e1a3a}
+  .section-header.upcoming{background:rgba(92,84,144,.1);color:#9088c8;border:1px solid #2a2450}
+  .section-header.finished{background:rgba(30,26,58,.5);color:#7068a0;border:1px solid #1e1a3a}
   .match-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
   @media(max-width:640px){.match-grid{grid-template-columns:1fr}}
   .match{display:flex;align-items:center;justify-content:space-between;
@@ -171,17 +171,17 @@ _SCOREBOARD_HTML = """<!DOCTYPE html>
   .team{display:flex;align-items:center;gap:8px;flex:1;min-width:0}
   .team.right{flex-direction:row-reverse;text-align:right}
   .team-code{font-size:1rem;font-weight:700;color:#e2dfff;flex-shrink:0}
-  .team-name{font-size:.8rem;color:#5c5490;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .team-name{font-size:.8rem;color:#9088c8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .center{flex-shrink:0;padding:0 12px;display:flex;flex-direction:column;align-items:center;text-align:center}
   .score{display:flex;align-items:center;justify-content:center;gap:12px;font-size:1.4rem;font-weight:700}
   .score-num{min-width:24px;text-align:center}
-  .score-sep{color:#2a2450;font-size:1rem}
+  .score-sep{color:#7068a0;font-size:1rem}
   .card-kills{font-size:.8rem;font-weight:600;color:#a89fff;letter-spacing:2px;margin-top:3px}
-  .match-status{font-size:.65rem;text-transform:uppercase;letter-spacing:1px;color:#5c5490;margin-top:2px}
+  .match-status{font-size:.65rem;text-transform:uppercase;letter-spacing:1px;color:#9088c8;margin-top:2px}
   .match-status.live{color:#8b7aff}
   .winner{color:#7dff89}
-  .datetime{font-size:.7rem;color:#3d3660;margin-top:2px}
-  .no-matches{text-align:center;color:#5c5490;padding:48px}
+  .datetime{font-size:.7rem;color:#7068a0;margin-top:2px}
+  .no-matches{text-align:center;color:#9088c8;padding:48px}
 </style>
 </head>
 <body>
@@ -421,17 +421,17 @@ _MATCH_HTML_TEMPLATE = """<!DOCTYPE html>
 <title>Match — LoL Esports</title>
 <style>
 """ + _SHARED_CSS + """
-  .back-link{display:inline-flex;align-items:center;gap:6px;color:#5c5490;font-size:.8rem;
+  .back-link{display:inline-flex;align-items:center;gap:6px;color:#9088c8;font-size:.8rem;
     text-decoration:none;margin-bottom:20px;transition:color .15s}
   .back-link:hover{color:#8b7aff}
   .match-header{text-align:center;margin-bottom:24px}
   .match-title{font-size:1.4rem;font-weight:700;color:#e2dfff;margin-bottom:6px}
-  .match-meta{font-size:.8rem;color:#5c5490;display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap}
+  .match-meta{font-size:.8rem;color:#9088c8;display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap}
   .live-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#6250F8;
     box-shadow:0 0 6px #6250F8;animation:pulse 1.2s ease-in-out infinite}
   @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
   .live-label{color:#8b7aff;font-weight:600;font-size:.75rem;text-transform:uppercase;letter-spacing:1px}
-  .refresh-ts{font-size:.7rem;color:#3d3660}
+  .refresh-ts{font-size:.7rem;color:#7068a0}
   .winner{color:#7dff89}
 </style>
 </head>
@@ -537,7 +537,7 @@ function renderBoxScore(data) {
     let inner;
     if ((g.state==='completed'||g.state==='inProgress') && g.teams?.length) {
       const mapStart = g.game_start
-        ? `<div style="text-align:center;font-size:.72rem;color:#3d3660;margin-bottom:12px">Started · ${new Date(g.game_start).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'})}</div>`
+        ? `<div style="text-align:center;font-size:.72rem;color:#7068a0;margin-bottom:12px">Started · ${new Date(g.game_start).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'})}</div>`
         : '';
       const kills = g.teams.every(t => t.total_kills != null)
         ? `<div class="kills-bar">${g.teams[0].total_kills}<span class="kills-sep">—</span>${g.teams[1].total_kills}</div>`
