@@ -308,11 +308,11 @@ async def get_today_matches() -> list[dict]:
                         continue
                     if not start.startswith(today):
                         continue
-                    mid = event.get("match", {}).get("id", "")
-                    if mid in seen_ids:
+                    match = event.get("match") or {}
+                    mid = match.get("id", "")
+                    if not mid or mid in seen_ids:
                         continue
                     seen_ids.add(mid)
-                    match = event.get("match", {})
                     teams = match.get("teams", [])
                     if len(teams) < 2:
                         continue
@@ -542,12 +542,15 @@ async def debug_league_schedule(league_id: str) -> dict:
             schedule = data.get("data", {}).get("schedule", {})
             events = schedule.get("events", [])
             for e in events:
-                match = e.get("match", {})
+                match = e.get("match") or {}
                 teams = match.get("teams", [])
                 events_out.append({
                     "start": e.get("startTime"),
                     "state": e.get("state"),
+                    "type": e.get("type"),
                     "match_id": match.get("id"),
+                    "match_null": e.get("match") is None,
+                    "team_count": len(teams),
                     "teams": [{"code": t.get("code"), "name": t.get("name")} for t in teams],
                 })
             older = schedule.get("pages", {}).get("older")
