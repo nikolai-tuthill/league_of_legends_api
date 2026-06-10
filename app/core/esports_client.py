@@ -85,7 +85,7 @@ def _aggregate_players(games: list[dict]) -> list[dict]:
 
 
 async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False,
-                          ref_ts: str | None = None) -> tuple[list[dict], str]:
+                          ref_ts: str | None = None) -> tuple[list[dict], str, str]:
     """
     Fetch player stats from the livestats window endpoint.
     For live games: use latest frames (no startingTime).
@@ -199,11 +199,15 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
     blue_kills = 0
     red_kills = 0
     blue_won = False
+    actually_finished = False
+    detected_game_state = ""
     if final_frames:
         last = final_frames[-1]
         blue_kills = last.get("blueTeam", {}).get("totalKills", 0)
         red_kills = last.get("redTeam", {}).get("totalKills", 0)
         blue_won = blue_kills > red_kills
+        detected_game_state = last.get("gameState", "")
+        actually_finished = detected_game_state == "finished"
 
         for side in ("blueTeam", "redTeam"):
             for p in last.get(side, {}).get("participants", []):
@@ -236,12 +240,12 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
             "name": info["name"],
             "code": info["code"],
             "side": "blue" if is_blue else "red",
-            "win": (blue_won if is_blue else not blue_won) if not is_live else None,
+            "win": (blue_won if is_blue else not blue_won) if (not is_live or actually_finished) else None,
             "total_kills": blue_kills if is_blue else red_kills,
             "players": _sort_players(players),
         })
 
-    return teams_out, game_start_ts
+    return teams_out, game_start_ts, detected_game_state
 
 
 _FUZZY_TOKENS: dict[str, list[str]] = {
@@ -398,12 +402,16 @@ async def get_box_score(event_id: str) -> dict:
             # let _get_game_stats confirm via the livestats feed; if it
             # returns no players the game truly hasn't started.
             is_live = state in ("inProgress", "unstarted")
-            teams_out, game_start_ts = await _get_game_stats(game_id, teams_by_id, is_live=is_live, ref_ts=ref_ts)
+            teams_out, game_start_ts, detected_game_state = await _get_game_stats(game_id, teams_by_id, is_live=is_live, ref_ts=ref_ts)
             all_players = [p for team in teams_out for p in team.get("players", [])]
             if state == "unstarted" and not all_players:
                 games_out.append({"number": number, "state": "unstarted", "teams": []})
                 continue
-            effective_state = "inProgress" if state == "unstarted" else state
+            if detected_game_state == "finished":
+                is_live = False
+                effective_state = "completed"
+            else:
+                effective_state = "inProgress" if state == "unstarted" else state
             if is_live:
                 stats_available = bool(all_players)
             else:
