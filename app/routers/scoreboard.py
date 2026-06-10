@@ -190,14 +190,20 @@ _SCOREBOARD_HTML = """<!DOCTYPE html>
 document.getElementById('date').textContent = new Date().toLocaleDateString('en-US',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 
 const confirmedLiveEvents = new Set();
+const confirmedLiveMap = {};  // eventId -> live map number
+
+function liveStatusText(eventId) {
+  const mapNum = confirmedLiveMap[eventId];
+  return mapNum ? `● LIVE · Map ${mapNum}` : '● LIVE';
+}
 
 function markCardLive(eventId) {
   const card = document.querySelector(`.match[data-event-id="${eventId}"]`);
-  if (!card || card.classList.contains('live')) return;
+  if (!card) return;
   card.classList.add('live');
   card.classList.remove('completed');
   const status = card.querySelector('.match-status');
-  if (status) { status.textContent = '● LIVE'; status.classList.add('live'); }
+  if (status) { status.textContent = liveStatusText(eventId); status.classList.add('live'); }
   const sep = card.querySelector('.score-sep');
   if (sep) sep.textContent = ':';
 }
@@ -207,8 +213,15 @@ async function probeMatchLive(eventId) {
     const res = await fetch(`/esports/event/${eventId}/boxscore`);
     if (!res.ok) return;
     const data = await res.json();
-    if (data.live) { confirmedLiveEvents.add(eventId); markCardLive(eventId); }
-    else confirmedLiveEvents.delete(eventId);
+    if (data.live) {
+      const liveGame = data.games?.find(g => g.live);
+      if (liveGame) confirmedLiveMap[eventId] = liveGame.number;
+      confirmedLiveEvents.add(eventId);
+      markCardLive(eventId);
+    } else {
+      confirmedLiveEvents.delete(eventId);
+      delete confirmedLiveMap[eventId];
+    }
   } catch(e) {}
 }
 
@@ -239,7 +252,7 @@ function matchCard(m) {
           <span class="score-sep">${isDone||isLive?':':'vs'}</span>
           <span class="score-num ${bWin?'winner':''}">${isDone||isLive?m.team_b.wins:''}</span>
         </div>
-        <div class="match-status ${isLive?'live':''}">${isLive?'● LIVE':isDone?'Final':boLabel}</div>
+        <div class="match-status ${isLive?'live':''}">${isLive?liveStatusText(m.event_id):isDone?'Final':boLabel}</div>
         <div class="datetime">${fmtDatetime(m.start_time)}</div>
       </div>
       <div class="team right">
@@ -293,6 +306,8 @@ async function load(){
     content.innerHTML = html || '<div class="no-matches">No matches in the current window.</div>';
 
     for (const eid of confirmedLiveEvents) markCardLive(eid);
+    // Re-probe live matches every cycle to keep the map number current
+    for (const eid of confirmedLiveEvents) probeMatchLive(eid);
 
     const now = Date.now();
     for (const m of matches) {
