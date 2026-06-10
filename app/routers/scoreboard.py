@@ -250,6 +250,12 @@ async function probeMatchLive(eventId) {
       }
       confirmedLiveEvents.add(eventId);
       markCardLive(eventId);
+    } else if (!data.series_decided && data.games?.some(g => g.state === 'completed')) {
+      // Between maps: series still in progress, clear stale per-map data but stay live
+      confirmedLiveEvents.add(eventId);
+      delete confirmedLiveMap[eventId];
+      delete confirmedLiveKills[eventId];
+      markCardLive(eventId);
     } else {
       confirmedLiveEvents.delete(eventId);
       delete confirmedLiveMap[eventId];
