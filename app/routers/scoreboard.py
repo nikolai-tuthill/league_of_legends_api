@@ -172,7 +172,8 @@ _SCOREBOARD_HTML = """<!DOCTYPE html>
   .score{display:flex;align-items:center;gap:12px;font-size:1.4rem;font-weight:700}
   .score-num{min-width:24px;text-align:center}
   .score-sep{color:#2a2450;font-size:1rem}
-  .match-status{font-size:.65rem;text-align:center;text-transform:uppercase;letter-spacing:1px;color:#5c5490;margin-top:4px}
+  .card-kills{font-size:.8rem;font-weight:600;text-align:center;color:#a89fff;letter-spacing:2px;margin-top:3px}
+  .match-status{font-size:.65rem;text-align:center;text-transform:uppercase;letter-spacing:1px;color:#5c5490;margin-top:2px}
   .match-status.live{color:#8b7aff}
   .winner{color:#7dff89}
   .datetime{font-size:.7rem;color:#3d3660;text-align:center;margin-top:2px}
@@ -194,14 +195,17 @@ const confirmedLiveMap = {};    // eventId -> live map number
 const confirmedLiveKills = {};  // eventId -> {teamCode: kills}
 const confirmedLiveStart = {};  // eventId -> timestamp (ms) when first detected live
 
-function buildLiveStatus(eventId, codeA, codeB) {
+function buildLiveStatus(eventId) {
   const mapNum = confirmedLiveMap[eventId];
-  const core = mapNum ? `● LIVE · Map ${mapNum}` : '● LIVE';
+  return mapNum ? `● LIVE · Map ${mapNum}` : '● LIVE';
+}
+
+function buildKillsLine(eventId, codeA, codeB) {
   const k = confirmedLiveKills[eventId] || {};
   if (codeA && codeB && k[codeA] != null && k[codeB] != null) {
-    return `${k[codeA]} — ${core} — ${k[codeB]}`;
+    return `${k[codeA]} — ${k[codeB]}`;
   }
-  return core;
+  return '';
 }
 
 function fmtStarted(ts) {
@@ -214,8 +218,10 @@ function markCardLive(eventId) {
   card.classList.add('live');
   card.classList.remove('completed');
   const codes = [...card.querySelectorAll('.team-code')].map(el => el.textContent.trim());
+  const killsLine = card.querySelector('.card-kills');
+  if (killsLine) killsLine.textContent = buildKillsLine(eventId, codes[0], codes[1]);
   const status = card.querySelector('.match-status');
-  if (status) { status.textContent = buildLiveStatus(eventId, codes[0], codes[1]); status.classList.add('live'); }
+  if (status) { status.textContent = buildLiveStatus(eventId); status.classList.add('live'); }
   const sep = card.querySelector('.score-sep');
   if (sep) sep.textContent = ':';
   const dt = card.querySelector('.datetime');
@@ -274,7 +280,8 @@ function matchCard(m) {
           <span class="score-sep">${isDone||isLive?':':'vs'}</span>
           <span class="score-num ${bWin?'winner':''}">${isDone||isLive?m.team_b.wins:''}</span>
         </div>
-        <div class="match-status ${isLive?'live':''}">${isLive?buildLiveStatus(m.event_id,m.team_a.code,m.team_b.code):isDone?'Final':boLabel}</div>
+        ${isLive?`<div class="card-kills">${buildKillsLine(m.event_id,m.team_a.code,m.team_b.code)}</div>`:''}
+        <div class="match-status ${isLive?'live':''}">${isLive?buildLiveStatus(m.event_id):isDone?'Final':boLabel}</div>
         <div class="datetime">${isLive&&confirmedLiveStart[m.event_id]?fmtStarted(confirmedLiveStart[m.event_id]):fmtDatetime(m.start_time)}</div>
       </div>
       <div class="team right">
