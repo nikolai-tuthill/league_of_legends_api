@@ -195,6 +195,7 @@ _SCOREBOARD_HTML = """<!DOCTYPE html>
 document.getElementById('date').textContent = new Date().toLocaleDateString('en-US',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
 
 const confirmedLiveEvents = new Set();
+const confirmedFinishedEvents = new Set();
 const confirmedLiveMap = {};    // eventId -> live map number
 const confirmedLiveKills = {};  // eventId -> {teamCode: kills}
 const confirmedLiveStart = {};  // eventId -> timestamp (ms) when first detected live
@@ -247,6 +248,7 @@ async function probeMatchLive(eventId) {
       confirmedLiveStart[eventId] = new Date(data.series_start).getTime();
     }
     const wasLive = confirmedLiveEvents.has(eventId);
+    const wasFinished = confirmedFinishedEvents.has(eventId);
     if (data.live) {
       const liveGame = data.games?.find(g => g.live);
       if (liveGame) {
@@ -268,21 +270,23 @@ async function probeMatchLive(eventId) {
       confirmedLiveEvents.delete(eventId);
       delete confirmedLiveMap[eventId];
       delete confirmedLiveKills[eventId];
+      if (data.series_decided) confirmedFinishedEvents.add(eventId);
       // Keep confirmedLiveStart so completed cards show actual start time
     }
     const isNowLive = confirmedLiveEvents.has(eventId);
-    if (wasLive !== isNowLive) scheduleReload();
+    const isNowFinished = confirmedFinishedEvents.has(eventId);
+    if (wasLive !== isNowLive || wasFinished !== isNowFinished) scheduleReload();
   } catch(e) {}
 }
 
 function matchCard(m) {
-  const isLive = m.state==='inProgress' || confirmedLiveEvents.has(m.event_id);
+  const isLive = !confirmedFinishedEvents.has(m.event_id) && (m.state==='inProgress' || confirmedLiveEvents.has(m.event_id));
   const aOutcomeWin = m.team_a.outcome === 'win';
   const bOutcomeWin = m.team_b.outcome === 'win';
   const winsNeeded = Math.ceil(m.best_of / 2);
   const hasWins = m.team_a.wins >= winsNeeded || m.team_b.wins >= winsNeeded ||
     (m.best_of === 1 && (aOutcomeWin || bOutcomeWin));
-  const isDone = !isLive && hasWins;
+  const isDone = confirmedFinishedEvents.has(m.event_id) || (!isLive && hasWins);
   const aWin = isDone && (m.team_a.wins > m.team_b.wins || (m.team_a.wins === m.team_b.wins && aOutcomeWin));
   const bWin = isDone && (m.team_b.wins > m.team_a.wins || (m.team_a.wins === m.team_b.wins && bOutcomeWin));
   const boLabel = m.best_of > 1 ? `BO${m.best_of}` : '';
@@ -354,8 +358,8 @@ async function load(){
     // catches matches that go live well before their listed start time.
     const now = Date.now();
     const candidates = matches.filter(m =>
-      m.state !== 'inProgress' &&
       !confirmedLiveEvents.has(m.event_id) &&
+      !confirmedFinishedEvents.has(m.event_id) &&
       new Date(m.start_time).getTime() < now + 90 * 60000
     );
     if (candidates.length) await Promise.all(candidates.map(m => probeMatchLive(m.event_id)));
