@@ -534,6 +534,54 @@ async def get_box_score(event_id: str) -> dict:
                     team_wins[t["code"]] = team_wins.get(t["code"], 0) + 1
     series_decided = any(w >= wins_needed for w in team_wins.values())
 
+    # Correct kill-based win assignments using series-level gameWins when per-game
+    # result.outcome is null (Riot pipeline gap). Only correct when the series is
+    # definitively decided at the series level to avoid touching in-progress matches.
+    # Strategy: flip the overcounted team's game(s) with the smallest kill margin —
+    # objective-focused wins tend to have the narrowest kill gap.
+    series_wins_by_code: dict[str, int] = {}
+    for t in match.get("teams", []):
+        tid = t.get("id", "")
+        code = teams_by_id.get(tid, {}).get("code", "")
+        gw = t.get("result", {}).get("gameWins", 0)
+        if code:
+            series_wins_by_code[code] = gw
+    series_level_decided = any(gw >= wins_needed for gw in series_wins_by_code.values())
+    if series_level_decided and series_wins_by_code != team_wins:
+        for overcounted_code, correct_count in series_wins_by_code.items():
+            excess = team_wins.get(overcounted_code, 0) - correct_count
+            if excess <= 0:
+                continue
+            candidates = []
+            for g in games_out:
+                if g["state"] != "completed" or not g.get("teams"):
+                    continue
+                winner = next(
+                    (t for t in g["teams"] if t.get("win") is True and t["code"] == overcounted_code),
+                    None,
+                )
+                if winner is None:
+                    continue
+                loser = next((t for t in g["teams"] if t["code"] != overcounted_code), None)
+                margin = winner.get("total_kills", 0) - (loser.get("total_kills", 0) if loser else 0)
+                candidates.append((margin, g["number"]))
+            candidates.sort()
+            for _, game_num in candidates[:excess]:
+                for g in games_out:
+                    if g["number"] == game_num:
+                        for t in g["teams"]:
+                            if t.get("win") is not None:
+                                t["win"] = not t["win"]
+                        break
+        # Recompute after correction
+        team_wins = {}
+        for g in games_out:
+            if g["state"] == "completed" and g.get("teams"):
+                for t in g["teams"]:
+                    if t.get("win") is True:
+                        team_wins[t["code"]] = team_wins.get(t["code"], 0) + 1
+        series_decided = any(w >= wins_needed for w in team_wins.values())
+
     # Fallback: use event-level gameWins from getEventDetails when per-game kill
     # detection can't determine wins (e.g. livestats data expired for old games).
     if not series_decided:
