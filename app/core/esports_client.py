@@ -171,6 +171,20 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                             continue
                 except Exception:
                     pass
+
+        # If all seeks returned empty but initial frames exist from 2+ hours ago,
+        # Riot's feed has fully expired for this game. Any LoL game is over by
+        # then — force anchor_found_frames so the game resolves as finished.
+        if not anchor_found_frames and frames:
+            first_ts = frames[0].get("rfc460Timestamp", "")
+            if first_ts:
+                try:
+                    game_start_dt = datetime.fromisoformat(first_ts.replace("Z", "+00:00"))
+                    elapsed = (datetime.now(timezone.utc) - game_start_dt).total_seconds()
+                    if elapsed > 7200:
+                        anchor_found_frames = True
+                except Exception:
+                    pass
     else:
         final_frames = frames
         # For recently completed games, try the same now-based lookbacks used for
@@ -527,6 +541,13 @@ async def get_box_score(event_id: str) -> dict:
             if t.get("result", {}).get("gameWins", 0) >= wins_needed:
                 series_decided = True
                 break
+
+    # Last resort: if every possible game in the series is completed, it must be
+    # decided — a full BO3/BO5 cannot end without a winner.
+    if not series_decided:
+        completed_count = sum(1 for g in games_out if g["state"] == "completed")
+        if completed_count >= best_of:
+            series_decided = True
 
     match_live = any(g.get("live") for g in games_out) and not series_decided
 
