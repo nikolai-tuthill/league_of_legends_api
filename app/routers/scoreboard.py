@@ -349,14 +349,14 @@ async function load(){
       return;
     }
 
-    // Probe unstarted matches whose scheduled start has passed before rendering,
-    // so live state is known on the first paint. No time-window lower bound —
-    // the 4-hour limit was causing matches live for 4+ hours to stay in Upcoming.
+    // Probe unstarted matches that are at or near their scheduled start before
+    // rendering so live state is known on the first paint. The +30 min buffer
+    // catches matches that go live before their listed start time.
     const now = Date.now();
     const candidates = matches.filter(m =>
       m.state !== 'inProgress' &&
       !confirmedLiveEvents.has(m.event_id) &&
-      new Date(m.start_time).getTime() < now
+      new Date(m.start_time).getTime() < now + 30 * 60000
     );
     if (candidates.length) await Promise.all(candidates.map(m => probeMatchLive(m.event_id)));
 
