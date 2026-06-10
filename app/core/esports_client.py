@@ -18,7 +18,7 @@ LEAGUES: dict[str, str] = {
     "LES":             "105266074488398661",
     "LCP":             "113476371197627891",
     "CBLoL":           "98767991332355509",
-    "EMEA Masters":    "0",
+    "EMEA Masters":    "100695891328981122",
 }
 
 ROLE_ORDER: dict[str, int] = {
@@ -530,3 +530,31 @@ async def debug_schedule() -> dict:
         "resolved_ids": resolved,
         "all_leagues_from_api": all_leagues,
     }
+
+
+async def debug_league_schedule(league_id: str) -> dict:
+    """Return raw schedule events for a league (up to 3 pages) for diagnosis."""
+    events_out = []
+    params: dict = {"hl": "en-US", "leagueId": league_id}
+    for page in range(3):
+        try:
+            data = await _get(f"{ESPORTS_BASE}/getSchedule", params)
+            schedule = data.get("data", {}).get("schedule", {})
+            events = schedule.get("events", [])
+            for e in events:
+                match = e.get("match", {})
+                teams = match.get("teams", [])
+                events_out.append({
+                    "start": e.get("startTime"),
+                    "state": e.get("state"),
+                    "match_id": match.get("id"),
+                    "teams": [{"code": t.get("code"), "name": t.get("name")} for t in teams],
+                })
+            older = schedule.get("pages", {}).get("older")
+            if not older:
+                break
+            params = {"hl": "en-US", "leagueId": league_id, "pageToken": older}
+        except Exception as exc:
+            events_out.append({"error": str(exc), "page": page})
+            break
+    return {"league_id": league_id, "events": events_out}
