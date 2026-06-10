@@ -561,7 +561,7 @@ function renderBoxScore(data) {
       }
     }
     const scoreRow12 = aggTeams12?.length >= 2
-      ? `<div class="kills-bar"><span style="font-size:.65rem;color:#5c5490;font-weight:400;letter-spacing:1px;text-transform:uppercase;margin-right:10px">Maps Won</span>${wins12[aggTeams12[0].code]||0}<span class="kills-sep">—</span>${wins12[aggTeams12[1].code]||0}</div>`
+      ? `<div class="kills-bar" style="font-size:1.4rem">${wins12[aggTeams12[0].code]||0}<span class="kills-sep">—</span>${wins12[aggTeams12[1].code]||0}</div>`
       : '';
     tabsHtml += `<button class="tab aggregate${active?' active':''}" data-tab="agg12" onclick="setTab('agg12')">Maps 1+2</button>`;
     contentsHtml += `<div class="tab-content${active?' active':''}" id="tab-agg12">${scoreRow12}<div class="game-teams">${aggTeams12.map(t => teamBox(t)).join('')}</div></div>`;
@@ -578,7 +578,7 @@ function renderBoxScore(data) {
       }
     }
     const scoreRow13 = aggTeams13?.length >= 2
-      ? `<div class="kills-bar"><span style="font-size:.65rem;color:#5c5490;font-weight:400;letter-spacing:1px;text-transform:uppercase;margin-right:10px">Maps Won</span>${wins13[aggTeams13[0].code]||0}<span class="kills-sep">—</span>${wins13[aggTeams13[1].code]||0}</div>`
+      ? `<div class="kills-bar" style="font-size:1.4rem">${wins13[aggTeams13[0].code]||0}<span class="kills-sep">—</span>${wins13[aggTeams13[1].code]||0}</div>`
       : '';
     tabsHtml += `<button class="tab aggregate${active?' active':''}" data-tab="agg13" onclick="setTab('agg13')">Maps 1-3</button>`;
     contentsHtml += `<div class="tab-content${active?' active':''}" id="tab-agg13">${scoreRow13}<div class="game-teams">${aggTeams13.map(t => teamBox(t)).join('')}</div></div>`;
