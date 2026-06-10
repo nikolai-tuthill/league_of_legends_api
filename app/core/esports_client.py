@@ -452,6 +452,14 @@ async def get_box_score(event_id: str) -> dict:
                     team_wins[t["code"]] = team_wins.get(t["code"], 0) + 1
     series_decided = any(w >= wins_needed for w in team_wins.values())
 
+    # Fallback: use event-level gameWins from getEventDetails when per-game kill
+    # detection can't determine wins (e.g. livestats data expired for old games).
+    if not series_decided:
+        for t in match.get("teams", []):
+            if t.get("result", {}).get("gameWins", 0) >= wins_needed:
+                series_decided = True
+                break
+
     match_live = any(g.get("live") for g in games_out) and not series_decided
 
     series_start = next((g.get("game_start", "") for g in games_out if g.get("game_start")), "")
