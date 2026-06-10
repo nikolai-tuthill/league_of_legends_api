@@ -158,25 +158,29 @@ _SCOREBOARD_HTML = """<!DOCTYPE html>
   .section-header.live{background:rgba(98,80,248,.15);color:#8b7aff;border:1px solid #6250F8}
   .section-header.upcoming{background:rgba(92,84,144,.1);color:#5c5490;border:1px solid #2a2450}
   .section-header.finished{background:rgba(30,26,58,.5);color:#3d3660;border:1px solid #1e1a3a}
+  .match-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+  @media(max-width:640px){.match-grid{grid-template-columns:1fr}}
   .match{display:flex;align-items:center;justify-content:space-between;
     background:#100e26;border:1px solid #2a2450;border-radius:8px;
-    padding:14px 20px;margin-bottom:8px;cursor:pointer;transition:border-color .15s,background .15s;
+    padding:14px 16px;margin-bottom:8px;cursor:pointer;transition:border-color .15s,background .15s;
     text-decoration:none;color:inherit}
+  .match-grid .match{margin-bottom:0}
   .match:hover{border-color:#6250F8;background:#15122e}
   .match.live{border-color:#6250F8;box-shadow:0 0 12px rgba(98,80,248,.25)}
   .match.completed{opacity:.85}
-  .team{display:flex;align-items:center;gap:10px;width:38%}
+  .team{display:flex;align-items:center;gap:8px;flex:1;min-width:0}
   .team.right{flex-direction:row-reverse;text-align:right}
-  .team-code{font-size:1rem;font-weight:700;color:#e2dfff;min-width:36px}
-  .team-name{font-size:.8rem;color:#5c5490}
-  .score{display:flex;align-items:center;gap:12px;font-size:1.4rem;font-weight:700}
+  .team-code{font-size:1rem;font-weight:700;color:#e2dfff;flex-shrink:0}
+  .team-name{font-size:.8rem;color:#5c5490;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .center{flex-shrink:0;padding:0 12px;display:flex;flex-direction:column;align-items:center;text-align:center}
+  .score{display:flex;align-items:center;justify-content:center;gap:12px;font-size:1.4rem;font-weight:700}
   .score-num{min-width:24px;text-align:center}
   .score-sep{color:#2a2450;font-size:1rem}
-  .card-kills{font-size:.8rem;font-weight:600;text-align:center;color:#a89fff;letter-spacing:2px;margin-top:3px}
-  .match-status{font-size:.65rem;text-align:center;text-transform:uppercase;letter-spacing:1px;color:#5c5490;margin-top:2px}
+  .card-kills{font-size:.8rem;font-weight:600;color:#a89fff;letter-spacing:2px;margin-top:3px}
+  .match-status{font-size:.65rem;text-transform:uppercase;letter-spacing:1px;color:#5c5490;margin-top:2px}
   .match-status.live{color:#8b7aff}
   .winner{color:#7dff89}
-  .datetime{font-size:.7rem;color:#3d3660;text-align:center;margin-top:2px}
+  .datetime{font-size:.7rem;color:#3d3660;margin-top:2px}
   .no-matches{text-align:center;color:#5c5490;padding:48px}
 </style>
 </head>
@@ -286,7 +290,7 @@ function matchCard(m) {
         <span class="team-code ${aWin?'winner':''}">${m.team_a.code}</span>
         <span class="team-name">${m.team_a.name}</span>
       </div>
-      <div>
+      <div class="center">
         <div class="score">
           <span class="score-num ${aWin?'winner':''}">${isDone||isLive?m.team_a.wins:''}</span>
           <span class="score-sep">${isDone||isLive?':':'vs'}</span>
@@ -314,7 +318,13 @@ function renderSection(label, cssClass, matches) {
   let html = `<div class="section"><div class="section-header ${cssClass}">${label}</div>`;
   for (const [league, lms] of Object.entries(byLeague)) {
     html += `<div class="league-group"><div class="league-title">${league}</div>`;
-    for (const m of lms) html += matchCard(m).html;
+    if (lms.length >= 2) {
+      html += '<div class="match-grid">';
+      for (const m of lms) html += matchCard(m).html;
+      html += '</div>';
+    } else {
+      html += matchCard(lms[0]).html;
+    }
     html += '</div>';
   }
   return html + '</div>';
