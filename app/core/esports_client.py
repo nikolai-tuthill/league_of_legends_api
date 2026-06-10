@@ -577,6 +577,14 @@ async def debug_event(event_id: str) -> dict:
     out: dict = {
         "event_start_time": event.get("startTime"),
         "match_id": match.get("id"),
+        "match_teams": [
+            {
+                "id": t.get("id"),
+                "code": t.get("code"),
+                "result": t.get("result"),
+            }
+            for t in match.get("teams", [])
+        ],
         "games": [],
     }
 
@@ -585,6 +593,14 @@ async def debug_event(event_id: str) -> dict:
             "number": game.get("number"),
             "id": game.get("id"),
             "state": game.get("state"),
+            "api_teams": [
+                {
+                    "id": t.get("id"),
+                    "side": t.get("side"),
+                    "result": t.get("result"),
+                }
+                for t in game.get("teams", [])
+            ],
         }
         if game.get("state") not in ("completed", "inProgress"):
             out["games"].append(entry)
