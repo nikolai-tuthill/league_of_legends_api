@@ -350,13 +350,13 @@ async function load(){
     }
 
     // Probe unstarted matches that are at or near their scheduled start before
-    // rendering so live state is known on the first paint. The +30 min buffer
-    // catches matches that go live before their listed start time.
+    // rendering so live state is known on the first paint. The +90 min buffer
+    // catches matches that go live well before their listed start time.
     const now = Date.now();
     const candidates = matches.filter(m =>
       m.state !== 'inProgress' &&
       !confirmedLiveEvents.has(m.event_id) &&
-      new Date(m.start_time).getTime() < now + 30 * 60000
+      new Date(m.start_time).getTime() < now + 90 * 60000
     );
     if (candidates.length) await Promise.all(candidates.map(m => probeMatchLive(m.event_id)));
 
