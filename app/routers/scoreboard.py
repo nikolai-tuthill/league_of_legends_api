@@ -260,7 +260,10 @@ async function probeMatchLive(eventId) {
     if (Object.keys(wins).length) confirmedSeriesWins[eventId] = wins;
     const wasLive = confirmedLiveEvents.has(eventId);
     const wasFinished = confirmedFinishedEvents.has(eventId);
-    if (data.live) {
+    const seriesStartMs = confirmedLiveStart[eventId] || (data.series_start ? new Date(data.series_start).getTime() : 0);
+    const maxSeriesMs = (data.best_of >= 5 ? 8 : 5) * 3_600_000;
+    const tooOld = seriesStartMs > 0 && (Date.now() - seriesStartMs > maxSeriesMs);
+    if (data.live && !tooOld) {
       const _liveGs = (data.games || []).filter(g => g.live);
       const liveGame = _liveGs.length ? _liveGs[_liveGs.length - 1] : null;
       if (liveGame) {
@@ -272,7 +275,7 @@ async function probeMatchLive(eventId) {
       if (!confirmedLiveStart[eventId]) confirmedLiveStart[eventId] = Date.now();
       confirmedLiveEvents.add(eventId);
       markCardLive(eventId);
-    } else if (!data.series_decided && data.games?.some(g => g.state === 'completed')) {
+    } else if (!tooOld && !data.series_decided && data.games?.some(g => g.state === 'completed')) {
       // Between maps: series still in progress, clear stale per-map data but stay live
       confirmedLiveEvents.add(eventId);
       delete confirmedLiveMap[eventId];
@@ -282,7 +285,7 @@ async function probeMatchLive(eventId) {
       confirmedLiveEvents.delete(eventId);
       delete confirmedLiveMap[eventId];
       delete confirmedLiveKills[eventId];
-      if (data.series_decided) confirmedFinishedEvents.add(eventId);
+      if (data.series_decided || tooOld) confirmedFinishedEvents.add(eventId);
       // Keep confirmedLiveStart so completed cards show actual start time
     }
     const isNowLive = confirmedLiveEvents.has(eventId);

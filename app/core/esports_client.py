@@ -527,13 +527,19 @@ async def get_box_score(event_id: str) -> dict:
 
     wins_needed = (best_of + 1) // 2
 
-    # If the deciding game (game best_of) is confirmed live with kills, each team
-    # must have won exactly wins_needed-1 of the preceding games (1-1 for BO3,
-    # 2-2 for BO5). For any team whose confirmed win count in those games is
-    # already at wins_needed-1, all unresolved preceding games belong to the
-    # other team. Flip state to completed so team_wins counts them correctly.
+    # If the deciding game (game best_of) has been played (live OR completed with
+    # kills), each team must have won exactly wins_needed-1 of the preceding games
+    # (1-1 for BO3, 2-2 for BO5). For any team whose confirmed win count in those
+    # games is already at wins_needed-1, all unresolved preceding games belong to
+    # the other team. Flip state to completed so team_wins counts them correctly.
+    # This also fires after game N finishes so a lag in the previous game's
+    # official "completed" status doesn't leave it stuck as live.
     if best_of in (3, 5):
-        gN = next((g for g in games_out if g["number"] == best_of and g.get("live")), None)
+        gN = next(
+            (g for g in games_out if g["number"] == best_of
+             and (g.get("live") or g.get("state") == "completed")),
+            None,
+        )
         if gN and any(t.get("total_kills", 0) > 0 for t in gN.get("teams", [])):
             prev_games = [g for g in games_out if g["number"] < best_of]
             all_codes = {t["code"] for g in prev_games for t in g.get("teams", [])}
@@ -630,6 +636,23 @@ async def get_box_score(event_id: str) -> dict:
         completed_count = sum(1 for g in games_out if g["state"] == "completed")
         if completed_count >= best_of:
             series_decided = True
+
+    # Absolute-time fallback: when Riot's livestats data has fully expired for
+    # later games, all other detection paths can fail. If the first-game
+    # timestamp is older than the maximum realistic series duration, the series
+    # must be over regardless of what the game states say.
+    if not series_decided:
+        first_game_start = next(
+            (g.get("game_start", "") for g in games_out if g.get("game_start")), ""
+        )
+        if first_game_start:
+            try:
+                fgs_dt = datetime.fromisoformat(first_game_start.replace("Z", "+00:00"))
+                max_series_sec = best_of * 90 * 60 + 1800
+                if (datetime.now(timezone.utc) - fgs_dt).total_seconds() > max_series_sec:
+                    series_decided = True
+            except Exception:
+                pass
 
     match_live = any(g.get("live") for g in games_out) and not series_decided
 
