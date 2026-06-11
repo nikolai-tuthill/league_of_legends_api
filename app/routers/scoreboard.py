@@ -533,12 +533,38 @@ function renderBoxScore(data) {
   const gamesToShow = data.games.filter(g =>
     g.state !== 'unneeded' && (data.live || g.state !== 'unstarted')
   );
-  // Per-map dots: include unstarted (show as 🟢) but exclude unneeded (series swept past them).
-  // This gives e.g. 🟣🟣🟢 for 1-1 with Map 3 pending, 🟣🟣 for a 2-0.
-  const dotsGames = data.games.filter(g => g.state !== 'unneeded');
-  const dots = dotsGames.length
-    ? dotsGames.map(g => g.live ? '🔵' : g.state === 'completed' ? '🟣' : '🟢').join('')
-    : '🟢';
+  // Per-map dots grouped by series phase.
+  // Composite = Maps 1-2 (BO3) or Maps 1-3 (BO5), matching the aggregate tabs.
+  // Phase rules:
+  //   live map           → just 🔵
+  //   in composite phase → all non-unneeded maps (normal dots)
+  //   composite done, no deciding map played yet → composite dots + next map only
+  //   deciding-map phase (post-composite map completed) → post-composite maps only
+  const nonUnneeded = data.games.filter(g => g.state !== 'unneeded');
+  const compositeCount = data.best_of >= 5 ? 3 : data.best_of >= 3 ? 2 : 0;
+  const anyMapLive = nonUnneeded.some(g => g.live);
+  let dots;
+  if (anyMapLive) {
+    dots = '🔵';
+  } else {
+    const compositeComplete = compositeCount > 0 &&
+      nonUnneeded.filter(g => g.number <= compositeCount && g.state === 'completed').length >= compositeCount;
+    const groupBPlayed = nonUnneeded.some(g => g.number > compositeCount && g.state === 'completed');
+    if (compositeComplete && !groupBPlayed) {
+      // Transition: composite just finished — show composite result + next map
+      const compositeGames = nonUnneeded.filter(g => g.number <= compositeCount);
+      const nextGroupB = nonUnneeded.find(g => g.number > compositeCount);
+      const showGames = nextGroupB ? [...compositeGames, nextGroupB] : compositeGames;
+      dots = showGames.map(g => g.state === 'completed' ? '🟣' : '🟢').join('');
+    } else if (compositeComplete && groupBPlayed) {
+      // Deciding-map phase — drop composite, show only post-composite maps
+      const groupBGames = nonUnneeded.filter(g => g.number > compositeCount);
+      dots = groupBGames.map(g => g.state === 'completed' ? '🟣' : '🟢').join('') || '🟣';
+    } else {
+      // Composite in progress — show all non-unneeded normally
+      dots = nonUnneeded.map(g => g.state === 'completed' ? '🟣' : '🟢').join('') || '🟢';
+    }
+  }
   document.title = dots + ' ' + pageTitle + ' — LoL Esports';
   gamesToShow.forEach((g, i) => {
     const id = `map${g.number}`;
