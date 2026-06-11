@@ -738,11 +738,14 @@ async def debug_event(event_id: str) -> dict:
                     try:
                         sw = await _get_window(game["id"], end_time)
                         sf = sw.get("frames", [])
+                        last_sf = sf[-1] if sf else {}
+                        blue_obj = {k: v for k, v in last_sf.get("blueTeam", {}).items() if k != "participants"}
+                        red_obj = {k: v for k, v in last_sf.get("redTeam", {}).items() if k != "participants"}
                         seeks[f"{offset}min"] = {
                             "frames": len(sf),
-                            "game_state": sf[-1].get("gameState") if sf else None,
-                            "blue_kills": sf[-1].get("blueTeam", {}).get("totalKills") if sf else None,
-                            "red_kills": sf[-1].get("redTeam", {}).get("totalKills") if sf else None,
+                            "game_state": last_sf.get("gameState"),
+                            "blue": blue_obj,
+                            "red": red_obj,
                         }
                     except Exception as e:
                         seeks[f"{offset}min"] = {"error": str(e)}
