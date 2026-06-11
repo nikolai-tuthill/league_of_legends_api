@@ -526,6 +526,28 @@ async def get_box_score(event_id: str) -> dict:
             combined["maps_1_3"] = agg
 
     wins_needed = (best_of + 1) // 2
+
+    # BO3 on game 3: if game 3 has non-zero kills (it's genuinely started),
+    # game 2 must be finished. If game 1's winner is known but game 2's is not,
+    # infer game 2's winner as the other team — being on game 3 guarantees a
+    # 1-1 split in games 1-2, regardless of whether the API has confirmed it.
+    if best_of == 3:
+        g3 = next((g for g in games_out if g["number"] == 3 and g.get("live")), None)
+        if g3 and any(t.get("total_kills", 0) > 0 for t in g3.get("teams", [])):
+            g1 = next((g for g in games_out if g["number"] == 1), None)
+            g2 = next((g for g in games_out if g["number"] == 2), None)
+            if g1 and g2:
+                g1_winner = next(
+                    (t["code"] for t in g1.get("teams", []) if t.get("win") is True), None
+                )
+                g2_has_winner = any(t.get("win") is True for t in g2.get("teams", []))
+                if g1_winner and not g2_has_winner and g2.get("teams"):
+                    for t in g2["teams"]:
+                        if t.get("win") is None:
+                            t["win"] = (t["code"] != g1_winner)
+                    g2["state"] = "completed"
+                    g2["live"] = False
+
     team_wins: dict[str, int] = {}
     for g in games_out:
         if g["state"] == "completed" and g.get("teams"):
