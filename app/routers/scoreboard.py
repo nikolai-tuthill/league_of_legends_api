@@ -525,13 +525,18 @@ function renderBoxScore(data) {
   document.getElementById('match-refresh-ts').textContent = data.live
     ? 'Updated ' + new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',second:'2-digit'})
     : '';
+  const anyStarted = data.games.some(g => g.state === 'completed' || g.state === 'inProgress');
+  const dot = data.series_decided ? '🟣' : (data.live || anyStarted) ? '🔵' : '🟢';
+  document.title = dot + ' ' + pageTitle + ' — LoL Esports';
 
   const prevTab = activeTabId;
   const liveMapId = data.games.find(g => g.live) ? `map${data.games.find(g => g.live).number}` : null;
   const targetTab = prevTab || liveMapId || 'map1';
 
   let tabsHtml = '', contentsHtml = '';
-  const gamesToShow = data.live ? data.games : data.games.filter(g => g.state !== 'unstarted');
+  const gamesToShow = data.games.filter(g =>
+    g.state !== 'unneeded' && (data.live || g.state !== 'unstarted')
+  );
   gamesToShow.forEach((g, i) => {
     const id = `map${g.number}`;
     const isMapLive = g.live;
