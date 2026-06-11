@@ -525,10 +525,6 @@ function renderBoxScore(data) {
   document.getElementById('match-refresh-ts').textContent = data.live
     ? 'Updated ' + new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',second:'2-digit'})
     : '';
-  const anyStarted = data.games.some(g => g.state === 'completed' || g.state === 'inProgress');
-  const dot = data.series_decided ? '🟣' : (data.live || anyStarted) ? '🔵' : '🟢';
-  document.title = dot + ' ' + pageTitle + ' — LoL Esports';
-
   const prevTab = activeTabId;
   const liveMapId = data.games.find(g => g.live) ? `map${data.games.find(g => g.live).number}` : null;
   const targetTab = prevTab || liveMapId || 'map1';
@@ -537,6 +533,13 @@ function renderBoxScore(data) {
   const gamesToShow = data.games.filter(g =>
     g.state !== 'unneeded' && (data.live || g.state !== 'unstarted')
   );
+  // Per-map dots: include unstarted (show as 🟢) but exclude unneeded (series swept past them).
+  // This gives e.g. 🟣🟣🟢 for 1-1 with Map 3 pending, 🟣🟣 for a 2-0.
+  const dotsGames = data.games.filter(g => g.state !== 'unneeded');
+  const dots = dotsGames.length
+    ? dotsGames.map(g => g.live ? '🔵' : g.state === 'completed' ? '🟣' : '🟢').join('')
+    : '🟢';
+  document.title = dots + ' ' + pageTitle + ' — LoL Esports';
   gamesToShow.forEach((g, i) => {
     const id = `map${g.number}`;
     const isMapLive = g.live;
