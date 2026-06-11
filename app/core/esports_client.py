@@ -631,6 +631,23 @@ async def get_box_score(event_id: str) -> dict:
         if completed_count >= best_of:
             series_decided = True
 
+    # Absolute-time fallback: when Riot's livestats data has fully expired for
+    # later games, all other detection paths can fail. If the first-game
+    # timestamp is older than the maximum realistic series duration, the series
+    # must be over regardless of what the game states say.
+    if not series_decided:
+        first_game_start = next(
+            (g.get("game_start", "") for g in games_out if g.get("game_start")), ""
+        )
+        if first_game_start:
+            try:
+                fgs_dt = datetime.fromisoformat(first_game_start.replace("Z", "+00:00"))
+                max_series_sec = best_of * 90 * 60 + 1800
+                if (datetime.now(timezone.utc) - fgs_dt).total_seconds() > max_series_sec:
+                    series_decided = True
+            except Exception:
+                pass
+
     match_live = any(g.get("live") for g in games_out) and not series_decided
 
     series_start = next((g.get("game_start", "") for g in games_out if g.get("game_start")), "")
