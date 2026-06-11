@@ -527,26 +527,38 @@ async def get_box_score(event_id: str) -> dict:
 
     wins_needed = (best_of + 1) // 2
 
-    # BO3 on game 3: if game 3 has non-zero kills (it's genuinely started),
-    # game 2 must be finished. If game 1's winner is known but game 2's is not,
-    # infer game 2's winner as the other team — being on game 3 guarantees a
-    # 1-1 split in games 1-2, regardless of whether the API has confirmed it.
-    if best_of == 3:
-        g3 = next((g for g in games_out if g["number"] == 3 and g.get("live")), None)
-        if g3 and any(t.get("total_kills", 0) > 0 for t in g3.get("teams", [])):
-            g1 = next((g for g in games_out if g["number"] == 1), None)
-            g2 = next((g for g in games_out if g["number"] == 2), None)
-            if g1 and g2:
-                g1_winner = next(
-                    (t["code"] for t in g1.get("teams", []) if t.get("win") is True), None
-                )
-                g2_has_winner = any(t.get("win") is True for t in g2.get("teams", []))
-                if g1_winner and not g2_has_winner and g2.get("teams"):
-                    for t in g2["teams"]:
-                        if t.get("win") is None:
-                            t["win"] = (t["code"] != g1_winner)
-                    g2["state"] = "completed"
-                    g2["live"] = False
+    # If the deciding game (game best_of) is confirmed live with kills, each team
+    # must have won exactly wins_needed-1 of the preceding games (1-1 for BO3,
+    # 2-2 for BO5). For any team whose confirmed win count in those games is
+    # already at wins_needed-1, all unresolved preceding games belong to the
+    # other team. Flip state to completed so team_wins counts them correctly.
+    if best_of in (3, 5):
+        gN = next((g for g in games_out if g["number"] == best_of and g.get("live")), None)
+        if gN and any(t.get("total_kills", 0) > 0 for t in gN.get("teams", [])):
+            prev_games = [g for g in games_out if g["number"] < best_of]
+            all_codes = {t["code"] for g in prev_games for t in g.get("teams", [])}
+            if len(all_codes) == 2:
+                codes = list(all_codes)
+                wins_per_code = {
+                    c: sum(
+                        1 for g in prev_games
+                        if any(t["code"] == c and t.get("win") is True for t in g.get("teams", []))
+                    )
+                    for c in codes
+                }
+                for code, wins in wins_per_code.items():
+                    if wins == wins_needed - 1:
+                        other_code = next(c for c in codes if c != code)
+                        for g in prev_games:
+                            if any(t.get("win") is True for t in g.get("teams", [])):
+                                continue
+                            if not g.get("teams"):
+                                continue
+                            for t in g["teams"]:
+                                if t.get("win") is None:
+                                    t["win"] = (t["code"] == other_code)
+                            g["state"] = "completed"
+                            g["live"] = False
 
     team_wins: dict[str, int] = {}
     for g in games_out:
