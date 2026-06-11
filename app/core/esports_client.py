@@ -256,7 +256,21 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
         last = final_frames[-1]
         blue_kills = last.get("blueTeam", {}).get("totalKills", 0)
         red_kills = last.get("redTeam", {}).get("totalKills", 0)
-        blue_won = blue_kills > red_kills
+        blue_inhibitors = last.get("blueTeam", {}).get("inhibitors", 0)
+        red_inhibitors = last.get("redTeam", {}).get("inhibitors", 0)
+        # Inhibitors are the most reliable win signal: a team cannot destroy the
+        # nexus without first destroying at least one inhibitor. If exactly one
+        # side has inhibitors the winner is unambiguous regardless of kill count.
+        # When both sides have inhibitors (rare back-and-forth game) fall back to
+        # gold differential, then kills as a last resort.
+        if blue_inhibitors > 0 and red_inhibitors == 0:
+            blue_won = True
+        elif red_inhibitors > 0 and blue_inhibitors == 0:
+            blue_won = False
+        else:
+            blue_gold = last.get("blueTeam", {}).get("totalGold", 0)
+            red_gold = last.get("redTeam", {}).get("totalGold", 0)
+            blue_won = (blue_gold > red_gold) if blue_gold != red_gold else (blue_kills > red_kills)
         detected_game_state = last.get("gameState", "")
         # anchor_found_frames is only set in the is_live branch; treat it as finished
         # because the feed stops serving data after a game ends — empty recent lookbacks
