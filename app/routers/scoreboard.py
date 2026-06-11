@@ -261,7 +261,8 @@ async function probeMatchLive(eventId) {
     const wasLive = confirmedLiveEvents.has(eventId);
     const wasFinished = confirmedFinishedEvents.has(eventId);
     if (data.live) {
-      const liveGame = data.games?.findLast(g => g.live);
+      const _liveGs = (data.games || []).filter(g => g.live);
+      const liveGame = _liveGs.length ? _liveGs[_liveGs.length - 1] : null;
       if (liveGame) {
         confirmedLiveMap[eventId] = liveGame.number;
         const k = {};
