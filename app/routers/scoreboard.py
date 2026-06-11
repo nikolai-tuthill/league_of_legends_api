@@ -525,13 +525,52 @@ function renderBoxScore(data) {
   document.getElementById('match-refresh-ts').textContent = data.live
     ? 'Updated ' + new Date().toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit',second:'2-digit'})
     : '';
-
   const prevTab = activeTabId;
   const liveMapId = data.games.find(g => g.live) ? `map${data.games.find(g => g.live).number}` : null;
   const targetTab = prevTab || liveMapId || 'map1';
 
   let tabsHtml = '', contentsHtml = '';
-  const gamesToShow = data.live ? data.games : data.games.filter(g => g.state !== 'unstarted');
+  const gamesToShow = data.games.filter(g =>
+    g.state !== 'unneeded' && (data.live || g.state !== 'unstarted')
+  );
+  // Per-map dots grouped by series phase.
+  // Composite = Maps 1-2 (BO3) or Maps 1-3 (BO5), matching the aggregate tabs.
+  // During composite, completed maps stay visible alongside the live dot so you
+  // can see match history at a glance. Post-composite, the live dot stands alone.
+  const nonUnneeded = data.games.filter(g => g.state !== 'unneeded');
+  const compositeCount = data.best_of >= 5 ? 3 : data.best_of >= 3 ? 2 : 0;
+  const compositeComplete = compositeCount > 0 &&
+    nonUnneeded.filter(g => g.number <= compositeCount && g.state === 'completed').length >= compositeCount;
+  const groupBPlayed = nonUnneeded.some(g => g.number > compositeCount && g.state === 'completed');
+  const anyMapLive = nonUnneeded.some(g => g.live);
+  let dots;
+  if (anyMapLive) {
+    if (!compositeComplete) {
+      // Composite phase live: prefix with completed composite history then 🔵
+      const doneCount = nonUnneeded.filter(g => g.number <= compositeCount && g.state === 'completed').length;
+      dots = '🟣'.repeat(doneCount) + '🔵';
+    } else {
+      // Post-composite live: just 🔵 — composite drops off
+      dots = '🔵';
+    }
+  } else if (compositeComplete && !groupBPlayed) {
+    // Transition: composite done, no deciding map yet — show composite + next map
+    const compositeGames = nonUnneeded.filter(g => g.number <= compositeCount);
+    const nextGroupB = nonUnneeded.find(g => g.number > compositeCount);
+    const showGames = nextGroupB ? [...compositeGames, nextGroupB] : compositeGames;
+    dots = showGames.map(g => g.state === 'completed' ? '🟣' : '🟢').join('');
+  } else if (compositeComplete && groupBPlayed) {
+    // Deciding-map phase — composite dropped, show only post-composite maps
+    const groupBGames = nonUnneeded.filter(g => g.number > compositeCount);
+    dots = groupBGames.map(g => g.state === 'completed' ? '🟣' : '🟢').join('') || '🟣';
+  } else {
+    // Composite in progress, nothing live — show composite maps only
+    const compositeGames = compositeCount > 0
+      ? nonUnneeded.filter(g => g.number <= compositeCount)
+      : nonUnneeded;
+    dots = compositeGames.map(g => g.state === 'completed' ? '🟣' : '🟢').join('') || '🟢';
+  }
+  document.title = (dots || '🟢') + ' ' + pageTitle + ' — LoL Esports';
   gamesToShow.forEach((g, i) => {
     const id = `map${g.number}`;
     const isMapLive = g.live;
