@@ -561,8 +561,11 @@ function renderBoxScore(data) {
       const groupBGames = nonUnneeded.filter(g => g.number > compositeCount);
       dots = groupBGames.map(g => g.state === 'completed' ? '🟣' : '🟢').join('') || '🟣';
     } else {
-      // Composite in progress — show all non-unneeded normally
-      dots = nonUnneeded.map(g => g.state === 'completed' ? '🟣' : '🟢').join('') || '🟢';
+      // Composite in progress — show only composite maps (2 for BO3, 3 for BO5)
+      const compositeGames = compositeCount > 0
+        ? nonUnneeded.filter(g => g.number <= compositeCount)
+        : nonUnneeded;
+      dots = compositeGames.map(g => g.state === 'completed' ? '🟣' : '🟢').join('') || '🟢';
     }
   }
   document.title = dots + ' ' + pageTitle + ' — LoL Esports';
