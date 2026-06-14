@@ -589,8 +589,13 @@ function renderBoxScore(data) {
   const anyMapLive = data.games.some(g => g.live);
   const dot = data.series_decided ? '🟣' : anyMapLive ? '🔵' : '🟢';
   const liveGame = data.games.find(g => g.live);
-  const killScore = anyMapLive && liveGame?.teams?.length >= 2
-    ? ` ${liveGame.teams[0].total_kills}—${liveGame.teams[1].total_kills}` : '';
+  let killScore = '';
+  if (anyMapLive && liveGame?.teams?.length >= 2) {
+    const [codeA, codeB] = pageTitle.split(' vs ');
+    const tA = liveGame.teams.find(t => t.code === codeA);
+    const tB = liveGame.teams.find(t => t.code === codeB);
+    if (tA && tB) killScore = ` ${tA.total_kills}—${tB.total_kills}`;
+  }
   document.title = dot + ' ' + pageTitle + killScore + ' — LoL Esports';
   gamesToShow.forEach((g, i) => {
     const id = `map${g.number}`;
