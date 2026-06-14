@@ -619,7 +619,7 @@ function renderBoxScore(data) {
 
   let tabsHtml = '', contentsHtml = '';
   const gamesToShow = data.games.filter(g =>
-    g.state !== 'unneeded' && (data.live || g.state !== 'unstarted')
+    g.state !== 'unneeded' && g.state !== 'unstarted'
   );
 
   if (!data.live && gamesToShow.length === 0) {
@@ -649,14 +649,15 @@ function renderBoxScore(data) {
   }
 
   const anyMapLive = data.games.some(g => g.live);
-  const dot = anyMapLive ? '🔵' : data.series_decided ? '🟣' : '🟢';
+  const anyCompleted = data.games.some(g => g.state === 'completed');
+  const dot = anyMapLive ? '🔵' : (data.series_decided || anyCompleted) ? '🟣' : '🟢';
   const liveGame = data.games.find(g => g.live);
   let killScore = '';
   if (anyMapLive && liveGame?.teams?.length >= 2) {
     const [codeA, codeB] = pageTitle.split(' vs ');
     const tA = liveGame.teams.find(t => t.code === codeA);
     const tB = liveGame.teams.find(t => t.code === codeB);
-    if (tA && tB) killScore = ` ${tA.total_kills}—${tB.total_kills}`;
+    if (tA && tB) killScore = ` ${tA.total_kills}:${tB.total_kills}`;
   }
   document.title = dot + ' ' + pageTitle + killScore + ' — LoL Esports';
   gamesToShow.forEach((g, i) => {
