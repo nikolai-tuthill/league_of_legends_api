@@ -511,6 +511,7 @@ let prevPlayerKills = {};
 let prevPlayerDeaths = {};
 let prevLiveMaps = new Set();
 let prevInhibitors = {};
+let lastMapEndedAt = 0;
 
 function checkNotifications(data, isFirstLoad=false) {
   const nowLiveMaps = new Set(data.games.filter(g => g.live).map(g => g.number));
@@ -531,6 +532,7 @@ function checkNotifications(data, isFirstLoad=false) {
           const winner = g.teams?.find(t => t.win === true);
           showToast(winner ? `${winner.code} wins` : `Map ${num} ended`, '#7dff89', 8000);
           playMapEndSound();
+          lastMapEndedAt = Date.now();
         }
       }
     }
@@ -642,7 +644,8 @@ function renderBoxScore(data) {
   }
 
   const anyMapLive = data.games.some(g => g.live);
-  const dot = data.series_decided ? '🟣' : anyMapLive ? '🔵' : '🟢';
+  const recentMapEnd = lastMapEndedAt > 0 && (Date.now() - lastMapEndedAt < 5 * 60 * 1000);
+  const dot = (data.series_decided || recentMapEnd) ? '🟣' : anyMapLive ? '🔵' : '🟢';
   const liveGame = data.games.find(g => g.live);
   let killScore = '';
   if (anyMapLive && liveGame?.teams?.length >= 2) {
