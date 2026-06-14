@@ -380,6 +380,7 @@ async def get_today_matches() -> list[dict]:
     for league_name, league_id in league_ids.items():
         try:
             params: dict = {"hl": "en-US", "leagueId": league_id}
+            league_events: list[dict] = []
             for _ in range(5):
                 data = await _get(f"{ESPORTS_BASE}/getSchedule", params)
                 schedule = data.get("data", {}).get("schedule", {})
@@ -402,32 +403,47 @@ async def get_today_matches() -> list[dict]:
                     teams = match.get("teams", [])
                     if len(teams) < 2:
                         continue
-                    strategy = match.get("strategy", {})
-                    results.append({
-                        "event_id": match.get("id", ""),
-                        "league": event.get("league", {}).get("name", league_name),
-                        "start_time": start,
-                        "state": event.get("state", "unstarted"),
-                        "best_of": strategy.get("count", 1),
-                        "team_a": {
-                            "name": teams[0].get("name", ""),
-                            "code": teams[0].get("code", ""),
-                            "wins": teams[0].get("result", {}).get("gameWins", 0),
-                            "outcome": teams[0].get("result", {}).get("outcome", ""),
-                        },
-                        "team_b": {
-                            "name": teams[1].get("name", ""),
-                            "code": teams[1].get("code", ""),
-                            "wins": teams[1].get("result", {}).get("gameWins", 0),
-                            "outcome": teams[1].get("result", {}).get("outcome", ""),
-                        },
-                    })
+                    league_events.append(event)
                 if passed_window:
                     break
                 older_token = schedule.get("pages", {}).get("older")
                 if not older_token:
                     break
                 params = {"hl": "en-US", "leagueId": league_id, "pageToken": older_token}
+            league_has_live = any(e.get("state") == "inProgress" for e in league_events)
+            now = datetime.now(timezone.utc)
+            for event in league_events:
+                start = event.get("startTime", "")
+                match = event.get("match") or {}
+                teams = match.get("teams", [])
+                strategy = match.get("strategy", {})
+                state = event.get("state", "unstarted")
+                if state == "unstarted" and not league_has_live and start:
+                    try:
+                        start_dt = datetime.fromisoformat(start.replace("Z", "+00:00"))
+                        if now >= start_dt + timedelta(minutes=5):
+                            state = "inProgress"
+                    except ValueError:
+                        pass
+                results.append({
+                    "event_id": match.get("id", ""),
+                    "league": event.get("league", {}).get("name", league_name),
+                    "start_time": start,
+                    "state": state,
+                    "best_of": strategy.get("count", 1),
+                    "team_a": {
+                        "name": teams[0].get("name", ""),
+                        "code": teams[0].get("code", ""),
+                        "wins": teams[0].get("result", {}).get("gameWins", 0),
+                        "outcome": teams[0].get("result", {}).get("outcome", ""),
+                    },
+                    "team_b": {
+                        "name": teams[1].get("name", ""),
+                        "code": teams[1].get("code", ""),
+                        "wins": teams[1].get("result", {}).get("gameWins", 0),
+                        "outcome": teams[1].get("result", {}).get("outcome", ""),
+                    },
+                })
         except Exception:
             continue
 
