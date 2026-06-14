@@ -553,7 +553,7 @@ async def get_box_score(event_id: str) -> dict:
         agg = _aggregate_players(games_with_data[:2])
         if agg:
             combined["maps_1_2"] = agg
-    if best_of >= 5 and len(games_with_data) >= 3:
+    if best_of >= 5 and len(games_with_data) >= 2:
         agg = _aggregate_players(games_with_data[:3])
         if agg:
             combined["maps_1_3"] = agg
