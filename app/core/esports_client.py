@@ -380,7 +380,7 @@ async def get_today_matches() -> list[dict]:
     now = datetime.now(timezone.utc)
     # Show matches from up to 12 hours ago through the next 24 hours so that
     # late-night completed matches and early next-day matches are always visible.
-    window_start = (now - timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    window_start = (now - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
     window_end = (now + timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     league_ids = await _resolve_league_ids()
