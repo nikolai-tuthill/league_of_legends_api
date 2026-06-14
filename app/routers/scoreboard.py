@@ -612,7 +612,7 @@ function renderBoxScore(data) {
 
   let tabsHtml = '', contentsHtml = '';
   const gamesToShow = data.games.filter(g =>
-    g.state !== 'unneeded' && (data.live || g.state !== 'unstarted')
+    g.state !== 'unneeded' && g.state !== 'unstarted'
   );
 
   if (!data.live && gamesToShow.length === 0) {
