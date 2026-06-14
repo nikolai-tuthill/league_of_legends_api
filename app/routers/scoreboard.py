@@ -232,6 +232,22 @@ const confirmedLiveMap = {};    // eventId -> live map number
 const confirmedLiveKills = {};  // eventId -> {teamCode: kills}
 const confirmedLiveStart = {};  // eventId -> timestamp (ms) when first detected live
 const confirmedSeriesWins = {}; // eventId -> {teamCode: wins} from box score (faster than schedule API)
+const notLiveStreak = {};       // eventId -> consecutive not-live poll count (hysteresis)
+
+// Seed from localStorage so a page refresh doesn't flash stale schedule-API data
+try {
+  const saved = JSON.parse(localStorage.getItem('sb_wins') || '{}');
+  const savedLive = JSON.parse(localStorage.getItem('sb_live') || '[]');
+  Object.assign(confirmedSeriesWins, saved);
+  savedLive.forEach(id => confirmedLiveEvents.add(id));
+} catch(e) {}
+
+function _persistState() {
+  try {
+    localStorage.setItem('sb_wins', JSON.stringify(confirmedSeriesWins));
+    localStorage.setItem('sb_live', JSON.stringify([...confirmedLiveEvents]));
+  } catch(e) {}
+}
 
 let reloadTimer = null;
 function scheduleReload() {
@@ -305,23 +321,30 @@ async function probeMatchLive(eventId) {
         confirmedLiveKills[eventId] = k;
       }
       if (!confirmedLiveStart[eventId]) confirmedLiveStart[eventId] = Date.now();
+      notLiveStreak[eventId] = 0;
       confirmedLiveEvents.add(eventId);
       markCardLive(eventId);
     } else if (!tooOld && !data.series_decided && data.games?.some(g => g.state === 'completed')) {
       // Between maps: series still in progress, clear stale per-map data but stay live
+      notLiveStreak[eventId] = 0;
       confirmedLiveEvents.add(eventId);
       delete confirmedLiveMap[eventId];
       delete confirmedLiveKills[eventId];
       markCardLive(eventId);
     } else {
-      confirmedLiveEvents.delete(eventId);
-      delete confirmedLiveMap[eventId];
-      delete confirmedLiveKills[eventId];
-      if (data.series_decided || tooOld) confirmedFinishedEvents.add(eventId);
-      // Keep confirmedLiveStart so completed cards show actual start time
+      // Require 3 consecutive not-live polls before removing from live — prevents
+      // a single inconsistent response at game-end from causing a visible flicker.
+      notLiveStreak[eventId] = (notLiveStreak[eventId] || 0) + 1;
+      if (notLiveStreak[eventId] >= 3) {
+        confirmedLiveEvents.delete(eventId);
+        delete confirmedLiveMap[eventId];
+        delete confirmedLiveKills[eventId];
+        if (data.series_decided || tooOld) confirmedFinishedEvents.add(eventId);
+      }
     }
     const isNowLive = confirmedLiveEvents.has(eventId);
     const isNowFinished = confirmedFinishedEvents.has(eventId);
+    _persistState();
     if (wasLive !== isNowLive || wasFinished !== isNowFinished) scheduleReload();
   } catch(e) {}
 }
