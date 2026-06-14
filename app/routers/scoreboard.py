@@ -613,7 +613,9 @@ function renderBoxScore(data) {
     : '';
   const prevTab = activeTabId;
   const liveMapId = data.games.find(g => g.live) ? `map${data.games.find(g => g.live).number}` : null;
-  const targetTab = prevTab || liveMapId || 'map1';
+  // Auto-advance to the live map unless the user manually navigated away to a non-map tab (aggregates)
+  const userOnAggregate = prevTab && (prevTab === 'agg12' || prevTab === 'agg13');
+  const targetTab = (liveMapId && !userOnAggregate) ? liveMapId : (prevTab || liveMapId || 'map1');
 
   let tabsHtml = '', contentsHtml = '';
   const gamesToShow = data.games.filter(g =>
@@ -648,7 +650,7 @@ function renderBoxScore(data) {
 
   const anyMapLive = data.games.some(g => g.live);
   const anyCompleted = data.games.some(g => g.state === 'completed');
-  const dot = (data.series_decided || anyCompleted) ? '🟣' : anyMapLive ? '🔵' : '🟢';
+  const dot = anyMapLive ? '🔵' : (data.series_decided || anyCompleted) ? '🟣' : '🟢';
   const liveGame = data.games.find(g => g.live);
   let killScore = '';
   if (anyMapLive && liveGame?.teams?.length >= 2) {
