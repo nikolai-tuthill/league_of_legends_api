@@ -233,21 +233,6 @@ const confirmedLiveKills = {};  // eventId -> {teamCode: kills}
 const confirmedLiveStart = {};  // eventId -> timestamp (ms) when first detected live
 const confirmedSeriesWins = {}; // eventId -> {teamCode: wins} from box score (faster than schedule API)
 
-// Seed from localStorage so a page refresh doesn't flash stale schedule-API data
-try {
-  const saved = JSON.parse(localStorage.getItem('sb_wins') || '{}');
-  const savedLive = JSON.parse(localStorage.getItem('sb_live') || '[]');
-  Object.assign(confirmedSeriesWins, saved);
-  savedLive.forEach(id => confirmedLiveEvents.add(id));
-} catch(e) {}
-
-function _persistState() {
-  try {
-    localStorage.setItem('sb_wins', JSON.stringify(confirmedSeriesWins));
-    localStorage.setItem('sb_live', JSON.stringify([...confirmedLiveEvents]));
-  } catch(e) {}
-}
-
 let reloadTimer = null;
 function scheduleReload() {
   if (reloadTimer) return;
@@ -337,7 +322,6 @@ async function probeMatchLive(eventId) {
     }
     const isNowLive = confirmedLiveEvents.has(eventId);
     const isNowFinished = confirmedFinishedEvents.has(eventId);
-    _persistState();
     if (wasLive !== isNowLive || wasFinished !== isNowFinished) scheduleReload();
   } catch(e) {}
 }
