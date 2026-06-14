@@ -649,7 +649,7 @@ function renderBoxScore(data) {
     const [codeA, codeB] = pageTitle.split(' vs ');
     const tA = liveGame.teams.find(t => t.code === codeA);
     const tB = liveGame.teams.find(t => t.code === codeB);
-    if (tA && tB) killScore = ` ${tA.total_kills}—${tB.total_kills}`;
+    if (tA && tB) killScore = ` ${tA.total_kills}:${tB.total_kills}`;
   }
   document.title = dot + ' ' + pageTitle + killScore + ' — LoL Esports';
   gamesToShow.forEach((g, i) => {
