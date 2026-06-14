@@ -744,7 +744,7 @@ async function fetchBoxScore() {
     }
     renderBoxScore(data);
     checkNotifications(data, true);
-    if (data.live) liveInterval = setInterval(fetchBoxScore, 10000);
+    if (data.live) liveInterval = setInterval(fetchBoxScore, 2000);
   } catch(e) {
     document.getElementById('match-body').innerHTML = `<div class="error-box">Failed to load: ${e.message}</div>`;
   }
