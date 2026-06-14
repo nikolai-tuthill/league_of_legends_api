@@ -503,6 +503,7 @@ document.getElementById('match-series').textContent = (bo > 1 ? `BO${bo}` : '') 
 let activeTabId = null;
 let liveInterval = null;
 let prevPlayerKills = {};
+let prevPlayerDeaths = {};
 let prevLiveMaps = new Set();
 let prevInhibitors = {};
 
@@ -523,8 +524,23 @@ function checkNotifications(data, isFirstLoad=false) {
         const g = data.games.find(g => g.number === num);
         if (g?.state === 'completed') {
           const winner = g.teams?.find(t => t.win === true);
-          showToast(`Map ${num} ended${winner ? ' — ' + winner.code + ' wins' : ''}`, '#7dff89', 8000);
+          showToast(winner ? `${winner.code} wins` : `Map ${num} ended`, '#7dff89', 8000);
           playMapEndSound();
+        }
+      }
+    }
+    // Collect deaths this poll for kill attribution
+    const deathEvents = {};
+    for (const g of data.games) {
+      if (!g.live || !g.teams) continue;
+      deathEvents[g.number] = new Set();
+      for (const team of g.teams) {
+        if (!team.players) continue;
+        for (const player of team.players) {
+          const dk = `map${g.number}_${player.name}`;
+          const prevD = prevPlayerDeaths[dk] ?? null;
+          const currD = player.deaths ?? 0;
+          if (prevD !== null && currD > prevD) deathEvents[g.number].add(player.name);
         }
       }
     }
@@ -536,7 +552,7 @@ function checkNotifications(data, isFirstLoad=false) {
         const prevInh = prevInhibitors[inhibKey] ?? null;
         const currInh = team.inhibitors ?? 0;
         if (prevInh !== null && currInh > prevInh) {
-          showToast(`Inhibitor destroyed — ${team.code} (Map ${g.number})`, '#ff9800', 6000);
+          showToast(`Inhibitor destroyed — ${team.code}`, '#ff9800', 6000);
           playInhibitorSound();
         }
         if (currInh > 0 || prevInh !== null) prevInhibitors[inhibKey] = currInh;
@@ -549,7 +565,13 @@ function checkNotifications(data, isFirstLoad=false) {
           if (prev !== null && curr > prev) {
             const diff = curr - prev;
             const color = team.side === 'blue' ? '#4fc3f7' : '#ef5350';
-            showToast(`${player.name} +${diff} kill${diff>1?'s':''} (Map ${g.number})`, color, 4000);
+            const mapDeaths = deathEvents[g.number] || new Set();
+            const enemyTeam = g.teams.find(t => t.code !== team.code);
+            const victims = (enemyTeam?.players || []).map(p => p.name).filter(n => mapDeaths.has(n));
+            const msg = (diff === 1 && victims.length === 1)
+              ? `${player.name} killed ${victims[0]}`
+              : `${player.name} +${diff} kill${diff>1?'s':''}`;
+            showToast(msg, color, 4000);
             playBeep(team.side === 'blue' ? 660 : 440, 150);
           }
         }
@@ -563,6 +585,7 @@ function checkNotifications(data, isFirstLoad=false) {
       if (!team.players) continue;
       for (const player of team.players) {
         prevPlayerKills[`map${g.number}_${player.name}`] = player.kills ?? 0;
+        prevPlayerDeaths[`map${g.number}_${player.name}`] = player.deaths ?? 0;
       }
     }
   }
