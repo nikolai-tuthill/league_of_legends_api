@@ -6,10 +6,6 @@ ESPORTS_API_KEY = "0TvQnueqKa5mxJntVWt0w4LpLfEkrV1Ta8rQBb9Z"
 ESPORTS_BASE = "https://esports-api.lolesports.com/persisted/gw"
 LIVESTATS_BASE = "https://feed.lolesports.com/livestats/v1"
 
-# Cache the last successful live-frame timestamp per game_id so subsequent
-# polls start from a known-good anchor instead of retrying from scratch.
-_live_ts_cache: dict[str, str] = {}
-
 LEAGUES: dict[str, str] = {
     "LCS":             "98767991299243165",
     "LEC":             "98767991302996019",
@@ -128,19 +124,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
         now = datetime.now(timezone.utc)
         now_rounded = now.replace(second=(now.second // 10) * 10, microsecond=0)
         found_live_frames = False
-        # If we have a cached timestamp from a prior successful poll, try it first
-        # before falling back to the full lookback sweep.
-        lookback_candidates = []
-        if game_id in _live_ts_cache:
-            cached_dt = datetime.fromisoformat(_live_ts_cache[game_id].replace("Z", "+00:00"))
-            # Advance 10s past the cached point to get the next batch of frames
-            next_ts = (cached_dt + timedelta(seconds=10)).replace(
-                second=((cached_dt.second + 10) // 10) * 10 % 60, microsecond=0
-            )
-            lookback_candidates = [int((now_rounded - next_ts).total_seconds())] + [90, 150, 240, 360]
-        else:
-            lookback_candidates = [90, 150, 240, 360]
-        for lookback_sec in lookback_candidates:
+        for lookback_sec in [90, 150, 240, 360]:
             try:
                 recent_ts = now_rounded - timedelta(seconds=lookback_sec)
                 recent_window = await _get_window(
@@ -150,9 +134,6 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                 if recent_frames:
                     final_frames = recent_frames
                     found_live_frames = True
-                    last_ts = recent_frames[-1].get("rfc460Timestamp")
-                    if last_ts:
-                        _live_ts_cache[game_id] = last_ts
                     break
             except Exception:
                 continue
@@ -205,7 +186,6 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                 except Exception:
                     pass
     else:
-        _live_ts_cache.pop(game_id, None)
         final_frames = frames
         # For recently completed games, try the same now-based lookbacks used for
         # live games first. This avoids a kill-count regression when the game state
