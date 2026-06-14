@@ -6,6 +6,11 @@ ESPORTS_API_KEY = "0TvQnueqKa5mxJntVWt0w4LpLfEkrV1Ta8rQBb9Z"
 ESPORTS_BASE = "https://esports-api.lolesports.com/persisted/gw"
 LIVESTATS_BASE = "https://feed.lolesports.com/livestats/v1"
 
+# Cache the working lookback offset (seconds) per game_id. The feed delay is
+# consistent within a game, so reusing the last successful offset avoids the
+# 4-candidate sweep on every poll.
+_live_lookback_cache: dict[str, int] = {}
+
 LEAGUES: dict[str, str] = {
     "LCS":             "98767991299243165",
     "LEC":             "98767991302996019",
@@ -124,7 +129,10 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
         now = datetime.now(timezone.utc)
         now_rounded = now.replace(second=(now.second // 10) * 10, microsecond=0)
         found_live_frames = False
-        for lookback_sec in [90, 150, 240, 360]:
+        cached_offset = _live_lookback_cache.get(game_id)
+        sweep = [90, 150, 240, 360]
+        candidates = ([cached_offset] + sweep) if cached_offset is not None else sweep
+        for lookback_sec in candidates:
             try:
                 recent_ts = now_rounded - timedelta(seconds=lookback_sec)
                 recent_window = await _get_window(
@@ -134,6 +142,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                 if recent_frames:
                     final_frames = recent_frames
                     found_live_frames = True
+                    _live_lookback_cache[game_id] = lookback_sec
                     break
             except Exception:
                 continue
@@ -186,6 +195,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                 except Exception:
                     pass
     else:
+        _live_lookback_cache.pop(game_id, None)
         final_frames = frames
         # For recently completed games, try the same now-based lookbacks used for
         # live games first. This avoids a kill-count regression when the game state
