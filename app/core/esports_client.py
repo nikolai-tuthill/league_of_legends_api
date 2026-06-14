@@ -176,11 +176,19 @@ async def get_today_matches() -> list[dict]:
                 if len(teams) < 2:
                     continue
                 strategy = match.get("strategy", {})
+                state = event.get("state", "unstarted")
+                if state == "unstarted" and start:
+                    try:
+                        start_dt = datetime.fromisoformat(start.replace("Z", "+00:00"))
+                        if datetime.now(timezone.utc) >= start_dt + timedelta(minutes=5):
+                            state = "inProgress"
+                    except ValueError:
+                        pass
                 results.append({
                     "event_id": match.get("id", ""),
                     "league": league_name,
                     "start_time": start,
-                    "state": event.get("state", "unstarted"),
+                    "state": state,
                     "best_of": strategy.get("count", 1),
                     "team_a": {
                         "name": teams[0].get("name", ""),
