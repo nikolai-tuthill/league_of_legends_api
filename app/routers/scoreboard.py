@@ -342,7 +342,7 @@ function matchCard(m) {
   const boLabel = m.best_of > 1 ? `BO${m.best_of}` : '';
   const title = encodeURIComponent(`${m.team_a.code} vs ${m.team_b.code}`);
   const league = encodeURIComponent(m.league);
-  const href = `/scoreboard/match/${m.event_id}?title=${title}&league=${league}&bo=${m.best_of}`;
+  const href = `/scoreboard/match/${m.event_id}?title=${title}&league=${league}&bo=${m.best_of}&start=${encodeURIComponent(m.start_time)}`;
   return {
     isLive, isDone,
     html: `<a class="match ${isLive?'live':isDone?'completed':''}" data-event-id="${m.event_id}" href="${href}" target="_blank">
@@ -469,6 +469,10 @@ _MATCH_HTML_TEMPLATE = """<!DOCTYPE html>
   .live-label{color:#8b7aff;font-weight:600;font-size:.75rem;text-transform:uppercase;letter-spacing:1px}
   .refresh-ts{font-size:.7rem;color:#7068a0}
   .winner{color:#7dff89}
+  .upcoming-start{text-align:center;padding:56px 24px 48px}
+  .upcoming-label{font-size:.7rem;text-transform:uppercase;letter-spacing:1.5px;color:#7068a0;margin-bottom:12px}
+  .upcoming-time{font-size:1.6rem;font-weight:700;color:#e2dfff;margin-bottom:10px}
+  .upcoming-countdown{font-size:.95rem;color:#8b7aff}
 </style>
 </head>
 <body>
@@ -495,6 +499,7 @@ const params = new URLSearchParams(window.location.search);
 const pageTitle = params.get('title') || 'Match';
 const league = params.get('league') || '';
 const bo = parseInt(params.get('bo') || '1');
+const scheduledStart = params.get('start') || '';
 
 document.title = pageTitle + ' — LoL Esports';
 document.getElementById('match-title').textContent = pageTitle;
@@ -609,6 +614,32 @@ function renderBoxScore(data) {
   const gamesToShow = data.games.filter(g =>
     g.state !== 'unneeded' && (data.live || g.state !== 'unstarted')
   );
+
+  if (!data.live && gamesToShow.length === 0) {
+    let inner = '<div class="upcoming-start">';
+    if (scheduledStart) {
+      const d = new Date(scheduledStart);
+      const diffMs = d - Date.now();
+      let countdown = '';
+      if (diffMs > 60000) {
+        const h = Math.floor(diffMs / 3600000);
+        const m = Math.floor((diffMs % 3600000) / 60000);
+        countdown = h > 0 ? `Starts in ${h}h ${m}m` : `Starts in ${m}m`;
+      } else if (diffMs > 0) {
+        countdown = 'Starting soon';
+      }
+      inner += `<div class="upcoming-label">Scheduled Start</div>`;
+      inner += `<div class="upcoming-time">${fmtDatetime(scheduledStart)}</div>`;
+      if (countdown) inner += `<div class="upcoming-countdown">${countdown}</div>`;
+    } else {
+      inner += `<div class="upcoming-label">Match has not started</div>`;
+    }
+    inner += '</div>';
+    document.getElementById('match-tabs').innerHTML = '';
+    document.getElementById('match-body').innerHTML = inner;
+    return;
+  }
+
   const anyMapLive = data.games.some(g => g.live);
   const dot = data.series_decided ? '🟣' : anyMapLive ? '🔵' : '🟢';
   const liveGame = data.games.find(g => g.live);
