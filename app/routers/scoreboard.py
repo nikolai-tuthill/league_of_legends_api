@@ -635,6 +635,7 @@ function renderBoxScore(data) {
       inner += `<div class="upcoming-label">Match has not started</div>`;
     }
     inner += '</div>';
+    document.title = '🟢 ' + pageTitle + ' — LoL Esports';
     document.getElementById('match-tabs').innerHTML = '';
     document.getElementById('match-body').innerHTML = inner;
     return;
