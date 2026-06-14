@@ -442,6 +442,11 @@ async function load(){
 
 load();
 setInterval(load, 30000);
+// Probe confirmed live events every 10s independently of the full load cycle.
+// This catches map transitions and kill updates without waiting 30s.
+setInterval(() => {
+  for (const eid of confirmedLiveEvents) probeMatchLive(eid);
+}, 10000);
 </script>
 </body>
 </html>"""
