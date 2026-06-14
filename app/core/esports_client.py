@@ -167,20 +167,22 @@ async def get_today_matches() -> list[dict]:
         try:
             data = await _get(f"{ESPORTS_BASE}/getSchedule", {"hl": "en-US", "leagueId": league_id})
             events = data.get("data", {}).get("schedule", {}).get("events", [])
-            for event in events:
+            today_events = [
+                e for e in events
+                if e.get("startTime", "").startswith(today) and len(e.get("match", {}).get("teams", [])) >= 2
+            ]
+            league_has_live = any(e.get("state") == "inProgress" for e in today_events)
+            now = datetime.now(timezone.utc)
+            for event in today_events:
                 start = event.get("startTime", "")
-                if not start.startswith(today):
-                    continue
                 match = event.get("match", {})
                 teams = match.get("teams", [])
-                if len(teams) < 2:
-                    continue
                 strategy = match.get("strategy", {})
                 state = event.get("state", "unstarted")
-                if state == "unstarted" and start:
+                if state == "unstarted" and not league_has_live and start:
                     try:
                         start_dt = datetime.fromisoformat(start.replace("Z", "+00:00"))
-                        if datetime.now(timezone.utc) >= start_dt + timedelta(minutes=5):
+                        if now >= start_dt + timedelta(minutes=5):
                             state = "inProgress"
                     except ValueError:
                         pass
