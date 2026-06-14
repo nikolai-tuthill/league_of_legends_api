@@ -249,6 +249,8 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
 
     blue_kills = 0
     red_kills = 0
+    blue_inhibitors = 0
+    red_inhibitors = 0
     blue_won = False
     actually_finished = False
     detected_game_state = ""
@@ -315,6 +317,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
             "side": "blue" if is_blue else "red",
             "win": (blue_won if is_blue else not blue_won) if (not is_live or actually_finished) else None,
             "total_kills": blue_kills if is_blue else red_kills,
+            "inhibitors": blue_inhibitors if is_blue else red_inhibitors,
             "players": _sort_players(players),
         })
 

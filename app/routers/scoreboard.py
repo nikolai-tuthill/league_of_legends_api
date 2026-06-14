@@ -83,6 +83,38 @@ function playBeep(freq=440, duration=200, volume=0.18) {
     osc.start(audioCtx.currentTime); osc.stop(audioCtx.currentTime + duration/1000);
   } catch(e) {}
 }
+function playMapEndSound() {
+  if (!audioCtx || muteAudio) return;
+  try {
+    [[700, 0, 0.5], [500, 0.22, 0.5], [350, 0.42, 0.45]].forEach(([freq, delay, vol]) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.type = 'square';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(vol, audioCtx.currentTime + delay);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + delay + 0.35);
+      osc.start(audioCtx.currentTime + delay);
+      osc.stop(audioCtx.currentTime + delay + 0.35);
+    });
+  } catch(e) {}
+}
+function playInhibitorSound() {
+  if (!audioCtx || muteAudio) return;
+  try {
+    [[440, 0, 0.32], [600, 0.18, 0.32], [800, 0.34, 0.32]].forEach(([freq, delay, vol]) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(vol, audioCtx.currentTime + delay);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + delay + 0.28);
+      osc.start(audioCtx.currentTime + delay);
+      osc.stop(audioCtx.currentTime + delay + 0.28);
+    });
+  } catch(e) {}
+}
 
 function showToast(msg, color='#8b7aff', autoClose=4000) {
   const container = document.getElementById('toast-container');
@@ -409,7 +441,7 @@ async function load(){
 }
 
 load();
-setInterval(load, 60000);
+setInterval(load, 30000);
 </script>
 </body>
 </html>"""
@@ -471,10 +503,11 @@ document.getElementById('match-series').textContent = (bo > 1 ? `BO${bo}` : '') 
 let activeTabId = null;
 let liveInterval = null;
 let prevPlayerKills = {};
+let prevPlayerDeaths = {};
 let prevLiveMaps = new Set();
+let prevInhibitors = {};
 
 function checkNotifications(data, isFirstLoad=false) {
-  if (!data.live) return;
   const nowLiveMaps = new Set(data.games.filter(g => g.live).map(g => g.number));
   if (!isFirstLoad) {
     for (const num of nowLiveMaps) {
@@ -485,10 +518,46 @@ function checkNotifications(data, isFirstLoad=false) {
         playBeep(880, 300);
       }
     }
+    // Map ended: was live last poll, now completed
+    for (const num of prevLiveMaps) {
+      if (!nowLiveMaps.has(num)) {
+        const g = data.games.find(g => g.number === num);
+        if (g?.state === 'completed') {
+          const winner = g.teams?.find(t => t.win === true);
+          showToast(winner ? `${winner.code} wins` : `Map ${num} ended`, '#7dff89', 8000);
+          playMapEndSound();
+        }
+      }
+    }
+    // Collect deaths this poll for kill attribution
+    const deathEvents = {};
     for (const g of data.games) {
       if (!g.live || !g.teams) continue;
+      deathEvents[g.number] = new Set();
       for (const team of g.teams) {
         if (!team.players) continue;
+        for (const player of team.players) {
+          const dk = `map${g.number}_${player.name}`;
+          const prevD = prevPlayerDeaths[dk] ?? null;
+          const currD = player.deaths ?? 0;
+          if (prevD !== null && currD > prevD) deathEvents[g.number].add(player.name);
+        }
+      }
+    }
+    for (const g of data.games) {
+      if (!g.teams) continue;
+      for (const team of g.teams) {
+        // Inhibitor destroyed
+        const inhibKey = `map${g.number}_${team.code}`;
+        const prevInh = prevInhibitors[inhibKey] ?? null;
+        const currInh = team.inhibitors ?? 0;
+        if (prevInh !== null && currInh > prevInh) {
+          showToast(`Inhibitor destroyed — ${team.code}`, '#ff9800', 6000);
+          playInhibitorSound();
+        }
+        if (currInh > 0 || prevInh !== null) prevInhibitors[inhibKey] = currInh;
+        // Kill notifications (live maps only)
+        if (!g.live || !team.players) continue;
         for (const player of team.players) {
           const key = `map${g.number}_${player.name}`;
           const prev = prevPlayerKills[key] ?? null;
@@ -496,7 +565,13 @@ function checkNotifications(data, isFirstLoad=false) {
           if (prev !== null && curr > prev) {
             const diff = curr - prev;
             const color = team.side === 'blue' ? '#4fc3f7' : '#ef5350';
-            showToast(`${player.name} +${diff} kill${diff>1?'s':''} (Map ${g.number})`, color, 4000);
+            const mapDeaths = deathEvents[g.number] || new Set();
+            const enemyTeam = g.teams.find(t => t.code !== team.code);
+            const victims = (enemyTeam?.players || []).map(p => p.name).filter(n => mapDeaths.has(n));
+            const msg = (diff === 1 && victims.length === 1)
+              ? `${player.name} killed ${victims[0]}`
+              : `${player.name} +${diff} kill${diff>1?'s':''}`;
+            showToast(msg, color, 4000);
             playBeep(team.side === 'blue' ? 660 : 440, 150);
           }
         }
@@ -510,6 +585,7 @@ function checkNotifications(data, isFirstLoad=false) {
       if (!team.players) continue;
       for (const player of team.players) {
         prevPlayerKills[`map${g.number}_${player.name}`] = player.kills ?? 0;
+        prevPlayerDeaths[`map${g.number}_${player.name}`] = player.deaths ?? 0;
       }
     }
   }
@@ -533,44 +609,17 @@ function renderBoxScore(data) {
   const gamesToShow = data.games.filter(g =>
     g.state !== 'unneeded' && (data.live || g.state !== 'unstarted')
   );
-  // Per-map dots grouped by series phase.
-  // Composite = Maps 1-2 (BO3) or Maps 1-3 (BO5), matching the aggregate tabs.
-  // During composite, completed maps stay visible alongside the live dot so you
-  // can see match history at a glance. Post-composite, the live dot stands alone.
-  const nonUnneeded = data.games.filter(g => g.state !== 'unneeded');
-  const compositeCount = data.best_of >= 5 ? 3 : data.best_of >= 3 ? 2 : 0;
-  const compositeComplete = compositeCount > 0 &&
-    nonUnneeded.filter(g => g.number <= compositeCount && g.state === 'completed').length >= compositeCount;
-  const groupBPlayed = nonUnneeded.some(g => g.number > compositeCount && g.state === 'completed');
-  const anyMapLive = nonUnneeded.some(g => g.live);
-  let dots;
-  if (anyMapLive) {
-    if (!compositeComplete) {
-      // Composite phase live: prefix with completed composite history then 🔵
-      const doneCount = nonUnneeded.filter(g => g.number <= compositeCount && g.state === 'completed').length;
-      dots = '🟣'.repeat(doneCount) + '🔵';
-    } else {
-      // Post-composite live: just 🔵 — composite drops off
-      dots = '🔵';
-    }
-  } else if (compositeComplete && !groupBPlayed) {
-    // Transition: composite done, no deciding map yet — show composite + next map
-    const compositeGames = nonUnneeded.filter(g => g.number <= compositeCount);
-    const nextGroupB = nonUnneeded.find(g => g.number > compositeCount);
-    const showGames = nextGroupB ? [...compositeGames, nextGroupB] : compositeGames;
-    dots = showGames.map(g => g.state === 'completed' ? '🟣' : '🟢').join('');
-  } else if (compositeComplete && groupBPlayed) {
-    // Deciding-map phase — composite dropped, show only post-composite maps
-    const groupBGames = nonUnneeded.filter(g => g.number > compositeCount);
-    dots = groupBGames.map(g => g.state === 'completed' ? '🟣' : '🟢').join('') || '🟣';
-  } else {
-    // Composite in progress, nothing live — show composite maps only
-    const compositeGames = compositeCount > 0
-      ? nonUnneeded.filter(g => g.number <= compositeCount)
-      : nonUnneeded;
-    dots = compositeGames.map(g => g.state === 'completed' ? '🟣' : '🟢').join('') || '🟢';
+  const anyMapLive = data.games.some(g => g.live);
+  const dot = data.series_decided ? '🟣' : anyMapLive ? '🔵' : '🟢';
+  const liveGame = data.games.find(g => g.live);
+  let killScore = '';
+  if (anyMapLive && liveGame?.teams?.length >= 2) {
+    const [codeA, codeB] = pageTitle.split(' vs ');
+    const tA = liveGame.teams.find(t => t.code === codeA);
+    const tB = liveGame.teams.find(t => t.code === codeB);
+    if (tA && tB) killScore = ` ${tA.total_kills}—${tB.total_kills}`;
   }
-  document.title = (dots || '🟢') + ' ' + pageTitle + ' — LoL Esports';
+  document.title = dot + ' ' + pageTitle + killScore + ' — LoL Esports';
   gamesToShow.forEach((g, i) => {
     const id = `map${g.number}`;
     const isMapLive = g.live;
@@ -655,7 +704,7 @@ async function fetchBoxScore() {
     }
     renderBoxScore(data);
     checkNotifications(data, true);
-    if (data.live) liveInterval = setInterval(fetchBoxScore, 15000);
+    if (data.live) liveInterval = setInterval(fetchBoxScore, 10000);
   } catch(e) {
     document.getElementById('match-body').innerHTML = `<div class="error-box">Failed to load: ${e.message}</div>`;
   }
