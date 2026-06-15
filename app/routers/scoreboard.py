@@ -534,6 +534,7 @@ document.getElementById('match-title').textContent = pageTitle;
 document.getElementById('match-series').textContent = (bo > 1 ? `BO${bo}` : '') + (league ? ` · ${league}` : '');
 
 let activeTabId = null;
+let userNavigatedTab = false; // true once the user manually clicks a tab
 let liveInterval = null;
 let prevPlayerKills = {};
 let prevPlayerDeaths = {};
@@ -626,6 +627,7 @@ function checkNotifications(data, isFirstLoad=false) {
 
 function setTab(id) {
   activeTabId = id;
+  userNavigatedTab = true;
   activateTab(id);
 }
 
@@ -637,8 +639,10 @@ function renderBoxScore(data) {
   const prevTab = activeTabId;
   const liveMapId = data.games.find(g => g.live) ? `map${data.games.find(g => g.live).number}` : null;
   // Auto-advance to the live map unless the user manually navigated away to a non-map tab (aggregates)
-  const userOnAggregate = prevTab && (prevTab === 'agg12' || prevTab === 'agg13');
-  const targetTab = (liveMapId && !userOnAggregate) ? liveMapId : (prevTab || liveMapId || 'map1');
+  // Auto-advance to the live map only if the user hasn't manually picked a tab yet.
+  // Once they've navigated manually, respect their choice — they may be reviewing a
+  // previous map while the next one is live.
+  const targetTab = (liveMapId && !userNavigatedTab) ? liveMapId : (prevTab || liveMapId || 'map1');
 
   let tabsHtml = '', contentsHtml = '';
   const gamesToShow = data.games.filter(g =>
