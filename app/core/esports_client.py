@@ -147,6 +147,11 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
             except Exception:
                 continue
 
+        if not found_live_frames:
+            # Stale cache offset may have caused the miss — clear it so the
+            # next poll does a clean sweep rather than retrying a bad offset.
+            _live_lookback_cache.pop(game_id, None)
+
         # All now-based lookbacks returned empty: the game likely ended long ago but
         # getEventDetails still reports state=inProgress. Fall back to anchor-based
         # seeking. If historical frames with kills are found, treat the game as
