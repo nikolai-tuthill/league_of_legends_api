@@ -69,10 +69,11 @@ let ddVersion = '15.10.1';
 
 const audioCtx = typeof AudioContext !== 'undefined' ? new AudioContext() : (typeof webkitAudioContext !== 'undefined' ? new webkitAudioContext() : null);
 let muteAudio = false;
-document.addEventListener('click', () => { if (audioCtx?.state === 'suspended') audioCtx.resume(); }, {once: true});
+document.addEventListener('click', () => { if (audioCtx?.state === 'suspended') audioCtx.resume(); });
 
 function playBeep(freq=440, duration=200, volume=0.18) {
   if (!audioCtx || muteAudio) return;
+  if (audioCtx.state === 'suspended') audioCtx.resume();
   try {
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
