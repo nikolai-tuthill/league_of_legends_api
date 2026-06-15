@@ -358,15 +358,17 @@ async function probeMatchLive(eventId) {
     } else {
       liveAgainStreak[eventId] = 0;
       notLiveStreak[eventId] = (notLiveStreak[eventId] || 0) + 1;
-      // series_decided is a definitive signal — act on it immediately.
-      // For ambiguous not-live without a decided signal, require 3 consecutive
-      // polls to guard against transient feed gaps causing a false ending.
-      const decidedNow = data.series_decided || tooOld;
-      if (decidedNow || notLiveStreak[eventId] >= 3) {
+      // Definitive signals — act immediately without waiting for streak:
+      // series_decided, tooOld, or the previously live game now shows completed.
+      const prevMapNum = confirmedLiveMap[eventId];
+      const prevMapCompleted = prevMapNum != null &&
+        data.games?.find(g => g.number === prevMapNum)?.state === 'completed';
+      const decidedNow = data.series_decided || tooOld || prevMapCompleted;
+      if (decidedNow || notLiveStreak[eventId] >= 2) {
         confirmedLiveEvents.delete(eventId);
         delete confirmedLiveMap[eventId];
         delete confirmedLiveKills[eventId];
-        if (decidedNow && !confirmedFinishedEvents.has(eventId)) {
+        if ((data.series_decided || tooOld) && !confirmedFinishedEvents.has(eventId)) {
           confirmedFinishedEvents.add(eventId);
           confirmedFinishedAt[eventId] = Date.now();
         }
@@ -800,8 +802,12 @@ async function fetchBoxScore() {
     checkNotifications(data);
     if (!data.live) {
       notLiveStreakDetail++;
-      // series_decided is definitive — stop immediately. Otherwise wait 3 polls.
-      if ((data.series_decided || notLiveStreakDetail >= 3) && liveInterval) {
+      // Definitive signals: series_decided, or previously live game now completed.
+      const prevLiveArr = [...prevLiveMaps];
+      const prevMapNowDone = prevLiveArr.some(num =>
+        data.games?.find(g => g.number === num)?.state === 'completed'
+      );
+      if ((data.series_decided || prevMapNowDone || notLiveStreakDetail >= 2) && liveInterval) {
         clearInterval(liveInterval); liveInterval = null;
       }
     } else {
