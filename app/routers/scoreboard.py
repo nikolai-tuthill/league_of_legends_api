@@ -273,7 +273,11 @@ function buildKillsLine(eventId, codeA, codeB) {
 }
 
 function fmtStarted(ts) {
-  return 'Started · ' + new Date(ts).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
+  const d = new Date(ts);
+  const isToday = d.toDateString() === new Date().toDateString();
+  const time = d.toLocaleTimeString('en-US', {hour:'2-digit', minute:'2-digit'});
+  const prefix = isToday ? '' : d.toLocaleDateString('en-US', {month:'short', day:'numeric'}) + ' · ';
+  return 'Started · ' + prefix + time;
 }
 
 function markCardLive(eventId) {
@@ -739,7 +743,7 @@ function renderBoxScore(data) {
     let inner;
     if ((g.state==='completed'||g.state==='inProgress') && g.teams?.length) {
       const mapStart = g.game_start
-        ? `<div style="text-align:center;font-size:.72rem;color:#7068a0;margin-bottom:12px">Started · ${new Date(g.game_start).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'})}</div>`
+        ? `<div style="text-align:center;font-size:.72rem;color:#7068a0;margin-bottom:12px">${fmtStarted(new Date(g.game_start).getTime())}</div>`
         : '';
       const kills = g.teams.every(t => t.total_kills != null)
         ? `<div class="kills-bar">${g.teams[0].total_kills}<span class="kills-sep">—</span>${g.teams[1].total_kills}</div>`
