@@ -357,14 +357,16 @@ async function probeMatchLive(eventId) {
       }
     } else {
       liveAgainStreak[eventId] = 0;
-      // Require 3 consecutive not-live polls before removing from live — prevents
-      // a single inconsistent response at game-end from causing a visible flicker.
       notLiveStreak[eventId] = (notLiveStreak[eventId] || 0) + 1;
-      if (notLiveStreak[eventId] >= 3) {
+      // series_decided is a definitive signal — act on it immediately.
+      // For ambiguous not-live without a decided signal, require 3 consecutive
+      // polls to guard against transient feed gaps causing a false ending.
+      const decidedNow = data.series_decided || tooOld;
+      if (decidedNow || notLiveStreak[eventId] >= 3) {
         confirmedLiveEvents.delete(eventId);
         delete confirmedLiveMap[eventId];
         delete confirmedLiveKills[eventId];
-        if ((data.series_decided || tooOld) && !confirmedFinishedEvents.has(eventId)) {
+        if (decidedNow && !confirmedFinishedEvents.has(eventId)) {
           confirmedFinishedEvents.add(eventId);
           confirmedFinishedAt[eventId] = Date.now();
         }
@@ -798,7 +800,10 @@ async function fetchBoxScore() {
     checkNotifications(data);
     if (!data.live) {
       notLiveStreakDetail++;
-      if (notLiveStreakDetail >= 3 && liveInterval) { clearInterval(liveInterval); liveInterval = null; }
+      // series_decided is definitive — stop immediately. Otherwise wait 3 polls.
+      if ((data.series_decided || notLiveStreakDetail >= 3) && liveInterval) {
+        clearInterval(liveInterval); liveInterval = null;
+      }
     } else {
       notLiveStreakDetail = 0;
     }
