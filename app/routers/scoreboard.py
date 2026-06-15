@@ -357,10 +357,14 @@ async function probeMatchLive(eventId) {
       }
     } else {
       liveAgainStreak[eventId] = 0;
-      // Require 3 consecutive not-live polls before removing from live — prevents
-      // a single inconsistent response at game-end from causing a visible flicker.
       notLiveStreak[eventId] = (notLiveStreak[eventId] || 0) + 1;
-      if (notLiveStreak[eventId] >= 3) {
+      // Definitive signals — act immediately without waiting for streak:
+      // series_decided, tooOld, or the previously live game now shows completed.
+      const prevMapNum = confirmedLiveMap[eventId];
+      const prevMapCompleted = prevMapNum != null &&
+        data.games?.find(g => g.number === prevMapNum)?.state === 'completed';
+      const decidedNow = data.series_decided || tooOld || prevMapCompleted;
+      if (decidedNow || notLiveStreak[eventId] >= 2) {
         confirmedLiveEvents.delete(eventId);
         delete confirmedLiveMap[eventId];
         delete confirmedLiveKills[eventId];
@@ -798,7 +802,14 @@ async function fetchBoxScore() {
     checkNotifications(data);
     if (!data.live) {
       notLiveStreakDetail++;
-      if (notLiveStreakDetail >= 3 && liveInterval) { clearInterval(liveInterval); liveInterval = null; }
+      // Definitive signals: series_decided, or previously live game now completed.
+      const prevLiveArr = [...prevLiveMaps];
+      const prevMapNowDone = prevLiveArr.some(num =>
+        data.games?.find(g => g.number === num)?.state === 'completed'
+      );
+      if ((data.series_decided || prevMapNowDone || notLiveStreakDetail >= 2) && liveInterval) {
+        clearInterval(liveInterval); liveInterval = null;
+      }
     } else {
       notLiveStreakDetail = 0;
     }
