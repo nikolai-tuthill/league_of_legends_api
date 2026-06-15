@@ -536,6 +536,7 @@ document.getElementById('match-series').textContent = (bo > 1 ? `BO${bo}` : '') 
 let activeTabId = null;
 let userNavigatedTab = false; // true once the user manually clicks a tab
 let liveInterval = null;
+let notLiveStreakDetail = 0; // consecutive not-live polls on the match detail page
 let prevPlayerKills = {};
 let prevPlayerDeaths = {};
 let prevLiveMaps = new Set();
@@ -703,7 +704,10 @@ function renderBoxScore(data) {
         : '';
       inner = mapStart + kills + `<div class="game-teams">${g.teams.map(t => teamBox(t, statsAvailable)).join('')}</div>`;
     } else {
-      inner = `<div class="not-played">Not yet played</div>`;
+      // inProgress with no teams = between-maps data gap; show loading rather than "Not yet played"
+      inner = g.state === 'inProgress'
+        ? `<div class="not-played">Loading…</div>`
+        : `<div class="not-played">Not yet played</div>`;
     }
     contentsHtml += `<div class="tab-content${defaultActive?' active':''}" id="tab-${id}">${inner}</div>`;
   });
@@ -754,7 +758,12 @@ async function fetchBoxScore() {
     if (!res.ok) throw new Error(data.detail || 'API error');
     renderBoxScore(data);
     checkNotifications(data);
-    if (!data.live && liveInterval) { clearInterval(liveInterval); liveInterval = null; }
+    if (!data.live) {
+      notLiveStreakDetail++;
+      if (notLiveStreakDetail >= 3 && liveInterval) { clearInterval(liveInterval); liveInterval = null; }
+    } else {
+      notLiveStreakDetail = 0;
+    }
   } catch(e) {
     document.getElementById('match-refresh-ts').textContent = 'Refresh failed';
   }
