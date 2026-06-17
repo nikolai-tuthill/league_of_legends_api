@@ -24,6 +24,7 @@ LEAGUES: dict[str, str] = {
     "LCP":             "113476371197627891",
     "CBLoL":           "98767991332355509",
     "EMEA Masters":    "100695891328981122",
+    "Asia Masters":    "107407335299756365",
 }
 
 ROLE_ORDER: dict[str, int] = {
@@ -341,6 +342,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
 
 _FUZZY_TOKENS: dict[str, list[str]] = {
     "EMEA Masters": ["emea", "master"],
+    "Asia Masters": ["asia", "master"],
 }
 
 
