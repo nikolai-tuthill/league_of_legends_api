@@ -140,6 +140,13 @@ function fmtDatetime(iso){
   const d = new Date(iso);
   return d.toLocaleDateString('en-US',{month:'short',day:'numeric'}) + ' · ' + d.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
 }
+function fmtStarted(ts) {
+  const d = new Date(ts);
+  const isToday = d.toDateString() === new Date().toDateString();
+  const time = d.toLocaleTimeString('en-US', {hour:'2-digit', minute:'2-digit'});
+  const prefix = isToday ? '' : d.toLocaleDateString('en-US', {month:'short', day:'numeric'}) + ' · ';
+  return 'Started · ' + prefix + time;
+}
 
 function champIcon(id){
   return `<img class="champ-icon" src="https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/champion/${id}.png" alt="${id}" title="${id}" onerror="this.style.display='none'">`;
@@ -270,14 +277,6 @@ function buildKillsLine(eventId, codeA, codeB) {
     return `${k[codeA]} — ${k[codeB]}`;
   }
   return '';
-}
-
-function fmtStarted(ts) {
-  const d = new Date(ts);
-  const isToday = d.toDateString() === new Date().toDateString();
-  const time = d.toLocaleTimeString('en-US', {hour:'2-digit', minute:'2-digit'});
-  const prefix = isToday ? '' : d.toLocaleDateString('en-US', {month:'short', day:'numeric'}) + ' · ';
-  return 'Started · ' + prefix + time;
 }
 
 function markCardLive(eventId) {
