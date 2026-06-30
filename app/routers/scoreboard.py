@@ -461,14 +461,13 @@ async function load(){
       return;
     }
 
-    // Probe matches that are at or near their scheduled start before rendering
-    // so live state is known on the first paint. The +30 min lookahead catches
-    // early-starting matches; the backend heuristic fires at t=0 so any match
-    // at or past its scheduled start is already flagged inProgress server-side.
+    // Probe near-start matches in the background — don't block rendering.
+    // The +90 min lookahead catches early-starting matches. Probes run
+    // concurrently and call scheduleReload() if they detect a state change.
     const now = Date.now();
     const candidates = matches.filter(m => {
       if (confirmedLiveEvents.has(m.event_id)) return false;
-      if (new Date(m.start_time).getTime() >= now + 30 * 60000) return false;
+      if (new Date(m.start_time).getTime() >= now + 90 * 60000) return false;
       // Include recently-finished events during the grace window for false-ending recovery
       if (confirmedFinishedEvents.has(m.event_id)) {
         return confirmedFinishedAt[m.event_id] &&
@@ -476,7 +475,10 @@ async function load(){
       }
       return true;
     });
-    if (candidates.length) await Promise.all(candidates.map(m => probeMatchLive(m.event_id)));
+    // Fire probes in the background — don't await before rendering so load()
+    // completes on schedule. probeMatchLive calls scheduleReload() on any
+    // state change, which re-renders the board within 800ms.
+    if (candidates.length) Promise.all(candidates.map(m => probeMatchLive(m.event_id)));
 
     const live = [], upcoming = [], finished = [];
     for (const m of matches) {
