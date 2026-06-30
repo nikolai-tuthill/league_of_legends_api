@@ -343,7 +343,7 @@ function matchCard(m) {
   const isDone = confirmedFinishedEvents.has(m.event_id) || (!isLive && hasWins);
   const aWin = isDone && (aWins > bWins || (aWins === bWins && aOutcomeWin));
   const bWin = isDone && (bWins > aWins || (aWins === bWins && bOutcomeWin));
-  const boLabel = m.best_of > 1 ? `BO${m.best_of}` : '';
+  const boLabel = `BO${m.best_of}`;
   const title = encodeURIComponent(`${m.team_a.code} vs ${m.team_b.code}`);
   const league = encodeURIComponent(m.league);
   const href = `/scoreboard/match/${m.event_id}?title=${title}&league=${league}&bo=${m.best_of}&start=${encodeURIComponent(m.start_time)}`;
@@ -507,7 +507,7 @@ const scheduledStart = params.get('start') || '';
 
 document.title = pageTitle + ' — LoL Esports';
 document.getElementById('match-title').textContent = pageTitle;
-document.getElementById('match-series').textContent = (bo > 1 ? `BO${bo}` : '') + (league ? ` · ${league}` : '');
+document.getElementById('match-series').textContent = `BO${bo}` + (league ? ` · ${league}` : '');
 
 let activeTabId = null;
 let liveInterval = null;
