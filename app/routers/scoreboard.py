@@ -587,6 +587,7 @@ document.getElementById('match-series').textContent = `BO${bo}` + (league ? ` ·
 let activeTabId = null;
 let userNavigatedTab = false; // true once the user manually clicks a tab
 let liveInterval = null;
+let pregameInterval = null; // slow poll used before the match goes live
 let notLiveStreakDetail = 0; // consecutive not-live polls on the match detail page
 let prevPlayerKills = {};
 let prevPlayerDeaths = {};
@@ -809,7 +810,12 @@ async function fetchBoxScore() {
     if (!res.ok) throw new Error(data.detail || 'API error');
     renderBoxScore(data);
     checkNotifications(data);
-    if (!data.live) {
+    if (data.live) {
+      notLiveStreakDetail = 0;
+      // Upgrade from pre-game slow polling to live polling
+      if (pregameInterval) { clearInterval(pregameInterval); pregameInterval = null; }
+      if (!liveInterval) liveInterval = setInterval(fetchBoxScore, 2000);
+    } else {
       notLiveStreakDetail++;
       // Definitive signals: series_decided, or previously live game now completed.
       const prevLiveArr = [...prevLiveMaps];
@@ -819,8 +825,9 @@ async function fetchBoxScore() {
       if ((data.series_decided || prevMapNowDone || notLiveStreakDetail >= 2) && liveInterval) {
         clearInterval(liveInterval); liveInterval = null;
       }
-    } else {
-      notLiveStreakDetail = 0;
+      if (data.series_decided && pregameInterval) {
+        clearInterval(pregameInterval); pregameInterval = null;
+      }
     }
   } catch(e) {
     document.getElementById('match-refresh-ts').textContent = 'Refresh failed';
@@ -838,7 +845,12 @@ async function fetchBoxScore() {
     }
     renderBoxScore(data);
     checkNotifications(data, true);
-    if (data.live) liveInterval = setInterval(fetchBoxScore, 2000);
+    if (data.live) {
+      liveInterval = setInterval(fetchBoxScore, 2000);
+    } else if (!data.series_decided) {
+      // Match hasn't started yet — poll every 15s to detect when it goes live
+      pregameInterval = setInterval(fetchBoxScore, 15000);
+    }
   } catch(e) {
     document.getElementById('match-body').innerHTML = `<div class="error-box">Failed to load: ${e.message}</div>`;
   }
