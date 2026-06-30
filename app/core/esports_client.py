@@ -437,10 +437,13 @@ async def get_today_matches() -> list[dict]:
                 teams = match.get("teams", [])
                 strategy = match.get("strategy", {})
                 state = event.get("state", "unstarted")
-                if state == "unstarted" and not league_has_live and start:
+                if state == "unstarted" and start:
                     try:
                         start_dt = datetime.fromisoformat(start.replace("Z", "+00:00"))
-                        if now >= start_dt + timedelta(minutes=5):
+                        # Mark inProgress as soon as scheduled start is reached.
+                        # Don't gate on league_has_live — back-to-back matches in the
+                        # same league would otherwise never flip until Riot's API catches up.
+                        if now >= start_dt:
                             state = "inProgress"
                     except ValueError:
                         pass

@@ -461,13 +461,14 @@ async function load(){
       return;
     }
 
-    // Probe unstarted matches that are at or near their scheduled start before
-    // rendering so live state is known on the first paint. The +90 min buffer
-    // catches matches that go live well before their listed start time.
+    // Probe matches that are at or near their scheduled start before rendering
+    // so live state is known on the first paint. The +30 min lookahead catches
+    // early-starting matches; the backend heuristic fires at t=0 so any match
+    // at or past its scheduled start is already flagged inProgress server-side.
     const now = Date.now();
     const candidates = matches.filter(m => {
       if (confirmedLiveEvents.has(m.event_id)) return false;
-      if (new Date(m.start_time).getTime() >= now + 90 * 60000) return false;
+      if (new Date(m.start_time).getTime() >= now + 30 * 60000) return false;
       // Include recently-finished events during the grace window for false-ending recovery
       if (confirmedFinishedEvents.has(m.event_id)) {
         return confirmedFinishedAt[m.event_id] &&
