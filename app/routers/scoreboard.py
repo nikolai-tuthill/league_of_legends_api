@@ -385,7 +385,10 @@ async function probeMatchLive(eventId) {
 }
 
 function matchCard(m) {
+  // isLive: section placement — true if schedule API or probe says inProgress
   const isLive = !confirmedFinishedEvents.has(m.event_id) && (m.state==='inProgress' || confirmedLiveEvents.has(m.event_id));
+  // isConfirmed: probe-verified live — drives LIVE badge, kills, border glow
+  const isConfirmed = !confirmedFinishedEvents.has(m.event_id) && confirmedLiveEvents.has(m.event_id);
   const aOutcomeWin = m.team_a.outcome === 'win';
   const bOutcomeWin = m.team_b.outcome === 'win';
   const winsNeeded = Math.ceil(m.best_of / 2);
@@ -403,7 +406,7 @@ function matchCard(m) {
   const href = `/scoreboard/match/${m.event_id}?title=${title}&league=${league}&bo=${m.best_of}&start=${encodeURIComponent(m.start_time)}`;
   return {
     isLive, isDone,
-    html: `<a class="match ${isLive?'live':isDone?'completed':''}" data-event-id="${m.event_id}" href="${href}" target="_blank">
+    html: `<a class="match ${isConfirmed?'live':isDone?'completed':''}" data-event-id="${m.event_id}" href="${href}" target="_blank">
       <div class="team">
         <span class="team-code ${aWin?'winner':''}">${m.team_a.code}</span>
         <span class="team-name">${m.team_a.name}</span>
@@ -414,8 +417,8 @@ function matchCard(m) {
           <span class="score-sep">${isDone||isLive?':':'vs'}</span>
           <span class="score-num ${bWin?'winner':''}">${isDone||isLive?bWins:''}</span>
         </div>
-        ${isLive?`<div class="card-kills">${buildKillsLine(m.event_id,m.team_a.code,m.team_b.code)}</div>`:''}
-        <div class="match-status ${isLive?'live':''}">${isLive?buildLiveStatus(m.event_id):isDone?'Final':boLabel}</div>
+        ${isConfirmed?`<div class="card-kills">${buildKillsLine(m.event_id,m.team_a.code,m.team_b.code)}</div>`:''}
+        <div class="match-status ${isConfirmed?'live':''}">${isConfirmed?buildLiveStatus(m.event_id):isDone?'Final':boLabel}</div>
         <div class="datetime">${confirmedLiveStart[m.event_id]?fmtStarted(confirmedLiveStart[m.event_id]):fmtDatetime(m.start_time)}</div>
       </div>
       <div class="team right">
