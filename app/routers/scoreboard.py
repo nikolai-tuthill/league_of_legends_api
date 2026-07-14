@@ -592,13 +592,15 @@ let notLiveStreakDetail = 0; // consecutive not-live polls on the match detail p
 let prevPlayerKills = {};
 let prevPlayerDeaths = {};
 let prevLiveMaps = new Set();
+let notifiedMapStarts = new Set(); // maps we've already fired the "started" toast for
 let prevInhibitors = {};
 
 function checkNotifications(data, isFirstLoad=false) {
   const nowLiveMaps = new Set(data.games.filter(g => g.live).map(g => g.number));
   if (!isFirstLoad) {
     for (const num of nowLiveMaps) {
-      if (!prevLiveMaps.has(num)) {
+      if (!notifiedMapStarts.has(num)) {
+        notifiedMapStarts.add(num);
         const g = data.games.find(g => g.number === num);
         const label = g?.teams?.map(t => t.code).join(' vs ') || '';
         showToast(`Map ${num} started${label ? ': '+label : ''}`, '#8b7aff', 6000);
@@ -691,11 +693,13 @@ function renderBoxScore(data) {
     : '';
   const prevTab = activeTabId;
   const liveMapId = data.games.find(g => g.live) ? `map${data.games.find(g => g.live).number}` : null;
-  // Auto-advance to the live map unless the user manually navigated away to a non-map tab (aggregates)
   // Auto-advance to the live map only if the user hasn't manually picked a tab yet.
   // Once they've navigated manually, respect their choice — they may be reviewing a
   // previous map while the next one is live.
   const targetTab = (liveMapId && !userNavigatedTab) ? liveMapId : (prevTab || liveMapId || 'map1');
+  // Always track the currently displayed tab so the next render doesn't fall back
+  // to map1 during a brief between-map gap when liveMapId temporarily goes null.
+  activeTabId = targetTab;
 
   let tabsHtml = '', contentsHtml = '';
   const gamesToShow = data.games.filter(g =>
