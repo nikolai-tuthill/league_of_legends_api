@@ -812,18 +812,21 @@ async function fetchBoxScore() {
     checkNotifications(data);
     if (data.live) {
       notLiveStreakDetail = 0;
-      // Upgrade from pre-game slow polling to live polling
+      // Upgrade from slow polling to live polling
       if (pregameInterval) { clearInterval(pregameInterval); pregameInterval = null; }
       if (!liveInterval) liveInterval = setInterval(fetchBoxScore, 2000);
     } else {
       notLiveStreakDetail++;
-      // Definitive signals: series_decided, or previously live game now completed.
-      const prevLiveArr = [...prevLiveMaps];
-      const prevMapNowDone = prevLiveArr.some(num =>
-        data.games?.find(g => g.number === num)?.state === 'completed'
-      );
-      if ((data.series_decided || prevMapNowDone || notLiveStreakDetail >= 2) && liveInterval) {
+      // Only stop live polling when the series is definitively over.
+      // prevMapNowDone is NOT a safe stop signal — between maps the previous
+      // map shows completed but the next map hasn't started yet.
+      if (data.series_decided && liveInterval) {
         clearInterval(liveInterval); liveInterval = null;
+      }
+      // If live polling stopped but the series isn't over (e.g. between maps),
+      // fall back to slow polling so we pick up the next map when it starts.
+      if (!liveInterval && !data.series_decided && !pregameInterval) {
+        pregameInterval = setInterval(fetchBoxScore, 15000);
       }
       if (data.series_decided && pregameInterval) {
         clearInterval(pregameInterval); pregameInterval = null;
