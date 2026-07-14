@@ -143,15 +143,18 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                 )
                 recent_frames = recent_window.get("frames", [])
                 if recent_frames:
-                    # Verify the frames are actually recent. A live game's feed
-                    # has a ~2-3 min delay, so frames should be at most ~4 min old.
-                    # If the most recent frame is 5+ min old, the game has ended
-                    # and we're reading its final frames — treat as finished.
+                    # Dead-game detection: for a live game the feed returns frames
+                    # starting at or after the requested time, so last_dt >= recent_ts.
+                    # For a dead game the feed always returns its final frames regardless
+                    # of startingTime, so last_dt will be far before recent_ts.
+                    # Comparing against recent_ts (not now) is correct — comparing
+                    # against now falsely fires for longer lookback offsets (e.g. 360s)
+                    # when the API returns a partial window with fewer frames.
                     last_frame_ts = recent_frames[-1].get("rfc460Timestamp", "")
                     if last_frame_ts:
                         try:
                             last_dt = datetime.fromisoformat(last_frame_ts.replace("Z", "+00:00"))
-                            if (now - last_dt).total_seconds() > 300:
+                            if (recent_ts - last_dt).total_seconds() > 1800:
                                 final_frames = recent_frames
                                 anchor_found_frames = True  # triggers finished detection
                                 break
