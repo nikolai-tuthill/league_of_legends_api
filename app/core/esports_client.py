@@ -27,7 +27,6 @@ LEAGUES: dict[str, str] = {
     "First Stand":     "113464388705111224",
     "MSI":             "98767991325878492",
     "Worlds":          "98767975604431411",
-    "Esports World Cup": "",
 }
 
 ROLE_ORDER: dict[str, int] = {
