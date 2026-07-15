@@ -27,6 +27,7 @@ LEAGUES: dict[str, str] = {
     "First Stand":     "113464388705111224",
     "MSI":             "98767991325878492",
     "Worlds":          "98767975604431411",
+    "Esports World Cup": "",
 }
 
 ROLE_ORDER: dict[str, int] = {
@@ -360,8 +361,9 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
 
 
 _FUZZY_TOKENS: dict[str, list[str]] = {
-    "EMEA Masters": ["emea", "master"],
-    "First Stand":  ["first", "stand"],
+    "EMEA Masters":      ["emea", "master"],
+    "First Stand":       ["first", "stand"],
+    "Esports World Cup": ["esports", "world", "cup"],
 }
 
 
