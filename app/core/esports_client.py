@@ -11,6 +11,16 @@ LIVESTATS_BASE = "https://feed.lolesports.com/livestats/v1"
 # 4-candidate sweep on every poll.
 _live_lookback_cache: dict[str, int] = {}
 
+# Schedule cache: avoid re-fetching all league schedules on every 30s page load.
+# TTL of 25s means the cache is always fresh by the next browser refresh cycle.
+_schedule_cache: dict[str, object] = {"result": None, "expires": 0.0}
+_schedule_lock = asyncio.Lock()
+
+# Box-score cache: prevents concurrent probes for the same event (e.g. multiple
+# browser tabs) from each firing independent Riot API sweeps.
+# Live games use a short TTL (3s) to stay current; completed series use 60s.
+_boxscore_cache: dict[str, dict] = {}  # event_id -> {"result": ..., "expires": float}
+
 LEAGUES: dict[str, str] = {
     "LCS":             "98767991299243165",
     "LEC":             "98767991302996019",
@@ -422,6 +432,17 @@ async def _resolve_league_ids() -> dict[str, str]:
 
 
 async def get_today_matches() -> list[dict]:
+    import time as _time
+    async with _schedule_lock:
+        if _schedule_cache["result"] is not None and _time.monotonic() < _schedule_cache["expires"]:
+            return _schedule_cache["result"]
+        result = await _get_today_matches_inner()
+        _schedule_cache["result"] = result
+        _schedule_cache["expires"] = _time.monotonic() + 25
+        return result
+
+
+async def _get_today_matches_inner() -> list[dict]:
     now = datetime.now(timezone.utc)
     # Show matches from up to 12 hours ago through the next 24 hours so that
     # late-night completed matches and early next-day matches are always visible.
@@ -507,6 +528,17 @@ async def get_today_matches() -> list[dict]:
 
 
 async def get_box_score(event_id: str) -> dict:
+    import time as _time
+    cached = _boxscore_cache.get(event_id)
+    if cached and _time.monotonic() < cached["expires"]:
+        return cached["result"]
+    result = await _get_box_score_inner(event_id)
+    ttl = 3 if result.get("live") else 60
+    _boxscore_cache[event_id] = {"result": result, "expires": _time.monotonic() + ttl}
+    return result
+
+
+async def _get_box_score_inner(event_id: str) -> dict:
     event_data = await _get(f"{ESPORTS_BASE}/getEventDetails", {"hl": "en-US", "id": event_id})
     event = event_data["data"]["event"]
     match = event["match"]
