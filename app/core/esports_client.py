@@ -646,8 +646,10 @@ async def get_box_score(event_id: str) -> dict:
     series_decided = any(w >= wins_needed for w in team_wins.values())
 
     # Correct kill-based win assignments using series-level gameWins when per-game
-    # result.outcome is null (Riot pipeline gap). Only correct when the series is
-    # definitively decided at the series level to avoid touching in-progress matches.
+    # result.outcome is null (Riot pipeline gap). Riot updates series-level gameWins
+    # much faster than per-game result.outcome, so apply the correction as soon as
+    # gameWins are non-zero — not just when the series is fully decided. This catches
+    # objective-focused wins (e.g. winning with fewer kills) mid-series.
     # Strategy: flip the overcounted team's game(s) with the smallest kill margin —
     # objective-focused wins tend to have the narrowest kill gap.
     series_wins_by_code: dict[str, int] = {}
@@ -658,7 +660,8 @@ async def get_box_score(event_id: str) -> dict:
         if code:
             series_wins_by_code[code] = gw
     series_level_decided = any(gw >= wins_needed for gw in series_wins_by_code.values())
-    if series_level_decided and series_wins_by_code != team_wins:
+    series_wins_populated = any(gw > 0 for gw in series_wins_by_code.values())
+    if (series_level_decided or series_wins_populated) and series_wins_by_code != team_wins:
         for overcounted_code, correct_count in series_wins_by_code.items():
             excess = team_wins.get(overcounted_code, 0) - correct_count
             if excess <= 0:
