@@ -37,22 +37,40 @@ ROLE_ORDER: dict[str, int] = {
 
 async def _get(url: str, params: dict | None = None) -> dict:
     headers = {"x-api-key": ESPORTS_API_KEY}
-    async with httpx.AsyncClient(timeout=15) as client:
-        response = await client.get(url, headers=headers, params=params or {})
-    response.raise_for_status()
-    return response.json()
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                response = await client.get(url, headers=headers, params=params or {})
+            if response.status_code in (429, 500, 502, 503, 504):
+                await asyncio.sleep(2 ** attempt)
+                continue
+            response.raise_for_status()
+            return response.json()
+        except Exception as e:
+            last_exc = e
+            if attempt < 2:
+                await asyncio.sleep(2 ** attempt)
+    raise last_exc or RuntimeError("request failed")
 
 
 async def _get_window(game_id: str, starting_time: str | None = None) -> dict:
     params = {"startingTime": starting_time} if starting_time else {}
-    async with httpx.AsyncClient(timeout=15) as client:
-        r = await client.get(f"{LIVESTATS_BASE}/window/{game_id}", params=params)
-    if r.status_code == 429:
-        await asyncio.sleep(1)
-        async with httpx.AsyncClient(timeout=15) as client:
-            r = await client.get(f"{LIVESTATS_BASE}/window/{game_id}", params=params)
-    r.raise_for_status()
-    return r.json()
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                r = await client.get(f"{LIVESTATS_BASE}/window/{game_id}", params=params)
+            if r.status_code in (429, 500, 502, 503, 504):
+                await asyncio.sleep(2 ** attempt)
+                continue
+            r.raise_for_status()
+            return r.json()
+        except Exception as e:
+            last_exc = e
+            if attempt < 2:
+                await asyncio.sleep(2 ** attempt)
+    raise last_exc or RuntimeError("request failed")
 
 
 def _sort_players(players: list[dict]) -> list[dict]:
