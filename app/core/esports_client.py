@@ -639,6 +639,7 @@ async def get_box_score(event_id: str) -> dict:
                     )
                     for c in codes
                 }
+                # Step 1: assign unresolved (win=None) games to the team that needs wins.
                 for code, wins in wins_per_code.items():
                     if wins == wins_needed - 1:
                         other_code = next(c for c in codes if c != code)
@@ -652,6 +653,41 @@ async def get_box_score(event_id: str) -> dict:
                                     t["win"] = (t["code"] == other_code)
                             g["state"] = "completed"
                             g["live"] = False
+
+                # Step 2: correct overcounted wins from wrong kill detection.
+                # Game N being live with kills proves each team won exactly
+                # wins_needed-1 previous games. Flip excess wins by smallest kill margin.
+                wins_per_code = {
+                    c: sum(
+                        1 for g in prev_games
+                        if any(t["code"] == c and t.get("win") is True for t in g.get("teams", []))
+                    )
+                    for c in codes
+                }
+                for overcounted_code, count in wins_per_code.items():
+                    excess = count - (wins_needed - 1)
+                    if excess <= 0:
+                        continue
+                    candidates = []
+                    for g in prev_games:
+                        winner = next(
+                            (t for t in g.get("teams", [])
+                             if t.get("win") is True and t["code"] == overcounted_code),
+                            None,
+                        )
+                        if winner is None:
+                            continue
+                        loser = next((t for t in g.get("teams", []) if t["code"] != overcounted_code), None)
+                        margin = winner.get("total_kills", 0) - (loser.get("total_kills", 0) if loser else 0)
+                        candidates.append((margin, g["number"]))
+                    candidates.sort()
+                    for _, game_num in candidates[:excess]:
+                        for g in prev_games:
+                            if g["number"] == game_num:
+                                for t in g["teams"]:
+                                    if t.get("win") is not None:
+                                        t["win"] = not t["win"]
+                                break
 
     team_wins: dict[str, int] = {}
     for g in games_out:
