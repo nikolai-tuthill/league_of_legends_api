@@ -711,9 +711,15 @@ async def get_box_score(event_id: str) -> dict:
                         team_wins[t["code"]] = team_wins.get(t["code"], 0) + 1
         series_decided = any(w >= wins_needed for w in team_wins.values())
 
+    # These fallbacks trust Riot's metadata or elapsed time rather than
+    # per-game kill detection. Guard all of them: if any game is currently live
+    # our kill-detection data is more reliable than Riot's (potentially lagged
+    # or premature) gameWins and state fields.
+    has_live_game = any(g.get("live") for g in games_out)
+
     # Fallback: use event-level gameWins from getEventDetails when per-game kill
     # detection can't determine wins (e.g. livestats data expired for old games).
-    if not series_decided:
+    if not series_decided and not has_live_game:
         for t in match.get("teams", []):
             if t.get("result", {}).get("gameWins", 0) >= wins_needed:
                 series_decided = True
@@ -721,7 +727,7 @@ async def get_box_score(event_id: str) -> dict:
 
     # Last resort: if every possible game in the series is completed, it must be
     # decided — a full BO3/BO5 cannot end without a winner.
-    if not series_decided:
+    if not series_decided and not has_live_game:
         completed_count = sum(1 for g in games_out if g["state"] == "completed")
         if completed_count >= best_of:
             series_decided = True
@@ -730,7 +736,7 @@ async def get_box_score(event_id: str) -> dict:
     # later games, all other detection paths can fail. If the first-game
     # timestamp is older than the maximum realistic series duration, the series
     # must be over regardless of what the game states say.
-    if not series_decided:
+    if not series_decided and not has_live_game:
         first_game_start = next(
             (g.get("game_start", "") for g in games_out if g.get("game_start")), ""
         )
