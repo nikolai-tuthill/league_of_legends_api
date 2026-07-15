@@ -38,22 +38,40 @@ ROLE_ORDER: dict[str, int] = {
 
 async def _get(url: str, params: dict | None = None) -> dict:
     headers = {"x-api-key": ESPORTS_API_KEY}
-    async with httpx.AsyncClient(timeout=15) as client:
-        response = await client.get(url, headers=headers, params=params or {})
-    response.raise_for_status()
-    return response.json()
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                response = await client.get(url, headers=headers, params=params or {})
+            if response.status_code in (429, 500, 502, 503, 504):
+                await asyncio.sleep(2 ** attempt)
+                continue
+            response.raise_for_status()
+            return response.json()
+        except Exception as e:
+            last_exc = e
+            if attempt < 2:
+                await asyncio.sleep(2 ** attempt)
+    raise last_exc or RuntimeError("request failed")
 
 
 async def _get_window(game_id: str, starting_time: str | None = None) -> dict:
     params = {"startingTime": starting_time} if starting_time else {}
-    async with httpx.AsyncClient(timeout=15) as client:
-        r = await client.get(f"{LIVESTATS_BASE}/window/{game_id}", params=params)
-    if r.status_code == 429:
-        await asyncio.sleep(1)
-        async with httpx.AsyncClient(timeout=15) as client:
-            r = await client.get(f"{LIVESTATS_BASE}/window/{game_id}", params=params)
-    r.raise_for_status()
-    return r.json()
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                r = await client.get(f"{LIVESTATS_BASE}/window/{game_id}", params=params)
+            if r.status_code in (429, 500, 502, 503, 504):
+                await asyncio.sleep(2 ** attempt)
+                continue
+            r.raise_for_status()
+            return r.json()
+        except Exception as e:
+            last_exc = e
+            if attempt < 2:
+                await asyncio.sleep(2 ** attempt)
+    raise last_exc or RuntimeError("request failed")
 
 
 def _sort_players(players: list[dict]) -> list[dict]:
@@ -646,10 +664,10 @@ async def get_box_score(event_id: str) -> dict:
     series_decided = any(w >= wins_needed for w in team_wins.values())
 
     # Correct kill-based win assignments using series-level gameWins when per-game
-    # result.outcome is null (Riot pipeline gap). Riot updates series-level gameWins
-    # much faster than per-game result.outcome, so apply the correction as soon as
-    # gameWins are non-zero — not just when the series is fully decided. This catches
-    # objective-focused wins (e.g. winning with fewer kills) mid-series.
+    # result.outcome is null (Riot pipeline gap). Only correct when the series is
+    # definitively decided at the series level — applying this mid-series risks
+    # flipping a correctly-detected win if Riot's gameWins haven't yet counted the
+    # most recent game (their update lags per-game results).
     # Strategy: flip the overcounted team's game(s) with the smallest kill margin —
     # objective-focused wins tend to have the narrowest kill gap.
     series_wins_by_code: dict[str, int] = {}
@@ -660,8 +678,7 @@ async def get_box_score(event_id: str) -> dict:
         if code:
             series_wins_by_code[code] = gw
     series_level_decided = any(gw >= wins_needed for gw in series_wins_by_code.values())
-    series_wins_populated = any(gw > 0 for gw in series_wins_by_code.values())
-    if (series_level_decided or series_wins_populated) and series_wins_by_code != team_wins:
+    if series_level_decided and series_wins_by_code != team_wins:
         for overcounted_code, correct_count in series_wins_by_code.items():
             excess = team_wins.get(overcounted_code, 0) - correct_count
             if excess <= 0:
