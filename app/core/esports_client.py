@@ -6,6 +6,11 @@ ESPORTS_API_KEY = "0TvQnueqKa5mxJntVWt0w4LpLfEkrV1Ta8rQBb9Z"
 ESPORTS_BASE = "https://esports-api.lolesports.com/persisted/gw"
 LIVESTATS_BASE = "https://feed.lolesports.com/livestats/v1"
 
+# Cache the working lookback offset (seconds) per game_id. The feed delay is
+# consistent within a game, so reusing the last successful offset avoids the
+# 4-candidate sweep on every poll.
+_live_lookback_cache: dict[str, int] = {}
+
 LEAGUES: dict[str, str] = {
     "LCS":             "98767991299243165",
     "LEC":             "98767991302996019",
@@ -19,6 +24,9 @@ LEAGUES: dict[str, str] = {
     "LCP":             "113476371197627891",
     "CBLoL":           "98767991332355509",
     "EMEA Masters":    "100695891328981122",
+    "First Stand":     "113464388705111224",
+    "MSI":             "98767991325878492",
+    "Worlds":          "98767975604431411",
     "Esports World Cup": "",
 }
 
@@ -125,7 +133,10 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
         now = datetime.now(timezone.utc)
         now_rounded = now.replace(second=(now.second // 10) * 10, microsecond=0)
         found_live_frames = False
-        for lookback_sec in [90, 150, 240, 360]:
+        cached_offset = _live_lookback_cache.get(game_id)
+        sweep = [90, 150, 240, 360]
+        candidates = ([cached_offset] + sweep) if cached_offset is not None else sweep
+        for lookback_sec in candidates:
             try:
                 recent_ts = now_rounded - timedelta(seconds=lookback_sec)
                 recent_window = await _get_window(
@@ -133,11 +144,34 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                 )
                 recent_frames = recent_window.get("frames", [])
                 if recent_frames:
+                    # Dead-game detection: for a live game the feed returns frames
+                    # starting at or after the requested time, so last_dt >= recent_ts.
+                    # For a dead game the feed always returns its final frames regardless
+                    # of startingTime, so last_dt will be far before recent_ts.
+                    # Comparing against recent_ts (not now) is correct — comparing
+                    # against now falsely fires for longer lookback offsets (e.g. 360s)
+                    # when the API returns a partial window with fewer frames.
+                    last_frame_ts = recent_frames[-1].get("rfc460Timestamp", "")
+                    if last_frame_ts:
+                        try:
+                            last_dt = datetime.fromisoformat(last_frame_ts.replace("Z", "+00:00"))
+                            if (recent_ts - last_dt).total_seconds() > 1800:
+                                final_frames = recent_frames
+                                anchor_found_frames = True  # triggers finished detection
+                                break
+                        except Exception:
+                            pass
                     final_frames = recent_frames
                     found_live_frames = True
+                    _live_lookback_cache[game_id] = lookback_sec
                     break
             except Exception:
                 continue
+
+        if not found_live_frames:
+            # Stale cache offset may have caused the miss — clear it so the
+            # next poll does a clean sweep rather than retrying a bad offset.
+            _live_lookback_cache.pop(game_id, None)
 
         # All now-based lookbacks returned empty: the game likely ended long ago but
         # getEventDetails still reports state=inProgress. Fall back to anchor-based
@@ -187,6 +221,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                 except Exception:
                     pass
     else:
+        _live_lookback_cache.pop(game_id, None)
         final_frames = frames
         # For recently completed games, try the same now-based lookbacks used for
         # live games first. This avoids a kill-count regression when the game state
@@ -326,7 +361,8 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
 
 
 _FUZZY_TOKENS: dict[str, list[str]] = {
-    "EMEA Masters": ["emea", "master"],
+    "EMEA Masters":      ["emea", "master"],
+    "First Stand":       ["first", "stand"],
     "Esports World Cup": ["esports", "world", "cup"],
 }
 
@@ -372,7 +408,7 @@ async def get_today_matches() -> list[dict]:
     now = datetime.now(timezone.utc)
     # Show matches from up to 12 hours ago through the next 24 hours so that
     # late-night completed matches and early next-day matches are always visible.
-    window_start = (now - timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    window_start = (now - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
     window_end = (now + timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     league_ids = await _resolve_league_ids()
@@ -382,6 +418,7 @@ async def get_today_matches() -> list[dict]:
     for league_name, league_id in league_ids.items():
         try:
             params: dict = {"hl": "en-US", "leagueId": league_id}
+            league_events: list[dict] = []
             for _ in range(5):
                 data = await _get(f"{ESPORTS_BASE}/getSchedule", params)
                 schedule = data.get("data", {}).get("schedule", {})
@@ -404,32 +441,47 @@ async def get_today_matches() -> list[dict]:
                     teams = match.get("teams", [])
                     if len(teams) < 2:
                         continue
-                    strategy = match.get("strategy", {})
-                    results.append({
-                        "event_id": match.get("id", ""),
-                        "league": event.get("league", {}).get("name", league_name),
-                        "start_time": start,
-                        "state": event.get("state", "unstarted"),
-                        "best_of": strategy.get("count", 1),
-                        "team_a": {
-                            "name": teams[0].get("name", ""),
-                            "code": teams[0].get("code", ""),
-                            "wins": teams[0].get("result", {}).get("gameWins", 0),
-                            "outcome": teams[0].get("result", {}).get("outcome", ""),
-                        },
-                        "team_b": {
-                            "name": teams[1].get("name", ""),
-                            "code": teams[1].get("code", ""),
-                            "wins": teams[1].get("result", {}).get("gameWins", 0),
-                            "outcome": teams[1].get("result", {}).get("outcome", ""),
-                        },
-                    })
+                    league_events.append(event)
                 if passed_window:
                     break
                 older_token = schedule.get("pages", {}).get("older")
                 if not older_token:
                     break
                 params = {"hl": "en-US", "leagueId": league_id, "pageToken": older_token}
+            league_has_live = any(e.get("state") == "inProgress" for e in league_events)
+            now = datetime.now(timezone.utc)
+            for event in league_events:
+                start = event.get("startTime", "")
+                match = event.get("match") or {}
+                teams = match.get("teams", [])
+                strategy = match.get("strategy", {})
+                state = event.get("state", "unstarted")
+                if state == "unstarted" and not league_has_live and start:
+                    try:
+                        start_dt = datetime.fromisoformat(start.replace("Z", "+00:00"))
+                        if now >= start_dt + timedelta(minutes=5):
+                            state = "inProgress"
+                    except ValueError:
+                        pass
+                results.append({
+                    "event_id": match.get("id", ""),
+                    "league": event.get("league", {}).get("name", league_name),
+                    "start_time": start,
+                    "state": state,
+                    "best_of": strategy.get("count", 1),
+                    "team_a": {
+                        "name": teams[0].get("name", ""),
+                        "code": teams[0].get("code", ""),
+                        "wins": teams[0].get("result", {}).get("gameWins", 0),
+                        "outcome": teams[0].get("result", {}).get("outcome", ""),
+                    },
+                    "team_b": {
+                        "name": teams[1].get("name", ""),
+                        "code": teams[1].get("code", ""),
+                        "wins": teams[1].get("result", {}).get("gameWins", 0),
+                        "outcome": teams[1].get("result", {}).get("outcome", ""),
+                    },
+                })
         except Exception:
             continue
 
@@ -539,7 +591,7 @@ async def get_box_score(event_id: str) -> dict:
         agg = _aggregate_players(games_with_data[:2])
         if agg:
             combined["maps_1_2"] = agg
-    if best_of >= 5 and len(games_with_data) >= 3:
+    if best_of >= 5 and len(games_with_data) >= 2:
         agg = _aggregate_players(games_with_data[:3])
         if agg:
             combined["maps_1_3"] = agg

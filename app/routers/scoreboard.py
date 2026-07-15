@@ -69,10 +69,11 @@ let ddVersion = '15.10.1';
 
 const audioCtx = typeof AudioContext !== 'undefined' ? new AudioContext() : (typeof webkitAudioContext !== 'undefined' ? new webkitAudioContext() : null);
 let muteAudio = false;
-document.addEventListener('click', () => { if (audioCtx?.state === 'suspended') audioCtx.resume(); }, {once: true});
+document.addEventListener('click', () => { if (audioCtx?.state === 'suspended') audioCtx.resume(); });
 
 function playBeep(freq=440, duration=200, volume=0.18) {
   if (!audioCtx || muteAudio) return;
+  if (audioCtx.state === 'suspended') audioCtx.resume();
   try {
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
@@ -138,6 +139,13 @@ function toggleMute() {
 function fmtDatetime(iso){
   const d = new Date(iso);
   return d.toLocaleDateString('en-US',{month:'short',day:'numeric'}) + ' · ' + d.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
+}
+function fmtStarted(ts) {
+  const d = new Date(ts);
+  const isToday = d.toDateString() === new Date().toDateString();
+  const time = d.toLocaleTimeString('en-US', {hour:'2-digit', minute:'2-digit'});
+  const prefix = isToday ? '' : d.toLocaleDateString('en-US', {month:'short', day:'numeric'}) + ' · ';
+  return 'Started · ' + prefix + time;
 }
 
 function champIcon(id){
@@ -228,10 +236,29 @@ document.getElementById('date').textContent = new Date().toLocaleDateString('en-
 
 const confirmedLiveEvents = new Set();
 const confirmedFinishedEvents = new Set();
+const confirmedFinishedAt = {};  // eventId -> Date.now() when first marked finished
 const confirmedLiveMap = {};    // eventId -> live map number
 const confirmedLiveKills = {};  // eventId -> {teamCode: kills}
 const confirmedLiveStart = {};  // eventId -> timestamp (ms) when first detected live
 const confirmedSeriesWins = {}; // eventId -> {teamCode: wins} from box score (faster than schedule API)
+const notLiveStreak = {};       // eventId -> consecutive not-live poll count (hysteresis)
+const liveAgainStreak = {};     // eventId -> consecutive live polls after being marked finished
+const FINISHED_GRACE_MS = 20 * 60 * 1000; // 20 minutes
+
+// Seed from localStorage so a page refresh doesn't flash stale schedule-API data
+try {
+  const saved = JSON.parse(localStorage.getItem('sb_wins') || '{}');
+  const savedLive = JSON.parse(localStorage.getItem('sb_live') || '[]');
+  Object.assign(confirmedSeriesWins, saved);
+  savedLive.forEach(id => confirmedLiveEvents.add(id));
+} catch(e) {}
+
+function _persistState() {
+  try {
+    localStorage.setItem('sb_wins', JSON.stringify(confirmedSeriesWins));
+    localStorage.setItem('sb_live', JSON.stringify([...confirmedLiveEvents]));
+  } catch(e) {}
+}
 
 let reloadTimer = null;
 function scheduleReload() {
@@ -250,14 +277,6 @@ function buildKillsLine(eventId, codeA, codeB) {
     return `${k[codeA]} — ${k[codeB]}`;
   }
   return '';
-}
-
-function fmtStarted(ts) {
-  const d = new Date(ts);
-  const isToday = d.toDateString() === new Date().toDateString();
-  const time = d.toLocaleTimeString('en-US', {hour:'2-digit', minute:'2-digit'});
-  const prefix = isToday ? '' : d.toLocaleDateString('en-US', {month:'short', day:'numeric'}) + ' · ';
-  return 'Started · ' + prefix + time;
 }
 
 function markCardLive(eventId) {
@@ -299,6 +318,10 @@ async function probeMatchLive(eventId) {
     const seriesStartMs = confirmedLiveStart[eventId] || (data.series_start ? new Date(data.series_start).getTime() : 0);
     const maxSeriesMs = (data.best_of >= 5 ? 8 : 5) * 3_600_000;
     const tooOld = seriesStartMs > 0 && (Date.now() - seriesStartMs > maxSeriesMs);
+    const inGrace = confirmedFinishedEvents.has(eventId) &&
+      confirmedFinishedAt[eventId] &&
+      (Date.now() - confirmedFinishedAt[eventId]) < FINISHED_GRACE_MS;
+
     if (data.live && !tooOld) {
       const _liveGs = (data.games || []).filter(g => g.live);
       const liveGame = _liveGs.length ? _liveGs[_liveGs.length - 1] : null;
@@ -309,29 +332,63 @@ async function probeMatchLive(eventId) {
         confirmedLiveKills[eventId] = k;
       }
       if (!confirmedLiveStart[eventId]) confirmedLiveStart[eventId] = Date.now();
-      confirmedLiveEvents.add(eventId);
-      markCardLive(eventId);
+      notLiveStreak[eventId] = 0;
+      if (inGrace) {
+        // Require 2 consecutive live polls to reverse a finished decision
+        liveAgainStreak[eventId] = (liveAgainStreak[eventId] || 0) + 1;
+        if (liveAgainStreak[eventId] >= 2) {
+          confirmedFinishedEvents.delete(eventId);
+          delete confirmedFinishedAt[eventId];
+          liveAgainStreak[eventId] = 0;
+          confirmedLiveEvents.add(eventId);
+          markCardLive(eventId);
+        }
+      } else {
+        liveAgainStreak[eventId] = 0;
+        confirmedLiveEvents.add(eventId);
+        markCardLive(eventId);
+      }
     } else if (!tooOld && !data.series_decided && data.games?.some(g => g.state === 'completed')) {
       // Between maps: series still in progress, clear stale per-map data but stay live
-      confirmedLiveEvents.add(eventId);
-      delete confirmedLiveMap[eventId];
-      delete confirmedLiveKills[eventId];
-      markCardLive(eventId);
+      notLiveStreak[eventId] = 0;
+      liveAgainStreak[eventId] = 0;
+      if (!confirmedFinishedEvents.has(eventId)) {
+        confirmedLiveEvents.add(eventId);
+        delete confirmedLiveMap[eventId];
+        delete confirmedLiveKills[eventId];
+        markCardLive(eventId);
+      }
     } else {
-      confirmedLiveEvents.delete(eventId);
-      delete confirmedLiveMap[eventId];
-      delete confirmedLiveKills[eventId];
-      if (data.series_decided || tooOld) confirmedFinishedEvents.add(eventId);
-      // Keep confirmedLiveStart so completed cards show actual start time
+      liveAgainStreak[eventId] = 0;
+      notLiveStreak[eventId] = (notLiveStreak[eventId] || 0) + 1;
+      // Definitive signals — act immediately without waiting for streak:
+      // series_decided, tooOld, or the previously live game now shows completed.
+      const prevMapNum = confirmedLiveMap[eventId];
+      const prevMapCompleted = prevMapNum != null &&
+        data.games?.find(g => g.number === prevMapNum)?.state === 'completed';
+      const decidedNow = data.series_decided || tooOld || prevMapCompleted;
+      if (decidedNow || notLiveStreak[eventId] >= 2) {
+        confirmedLiveEvents.delete(eventId);
+        delete confirmedLiveMap[eventId];
+        delete confirmedLiveKills[eventId];
+        if ((data.series_decided || tooOld) && !confirmedFinishedEvents.has(eventId)) {
+          confirmedFinishedEvents.add(eventId);
+          confirmedFinishedAt[eventId] = Date.now();
+        }
+      }
     }
     const isNowLive = confirmedLiveEvents.has(eventId);
     const isNowFinished = confirmedFinishedEvents.has(eventId);
+    _persistState();
     if (wasLive !== isNowLive || wasFinished !== isNowFinished) scheduleReload();
   } catch(e) {}
 }
 
 function matchCard(m) {
+  // isLive: section placement — true if schedule API or probe says inProgress
   const isLive = !confirmedFinishedEvents.has(m.event_id) && (m.state==='inProgress' || confirmedLiveEvents.has(m.event_id));
+  // isConfirmed: probe-verified live — drives LIVE badge, kills, border glow
+  const isConfirmed = !confirmedFinishedEvents.has(m.event_id) && confirmedLiveEvents.has(m.event_id);
   const aOutcomeWin = m.team_a.outcome === 'win';
   const bOutcomeWin = m.team_b.outcome === 'win';
   const winsNeeded = Math.ceil(m.best_of / 2);
@@ -349,7 +406,7 @@ function matchCard(m) {
   const href = `/scoreboard/match/${m.event_id}?title=${title}&league=${league}&bo=${m.best_of}&start=${encodeURIComponent(m.start_time)}`;
   return {
     isLive, isDone,
-    html: `<a class="match ${isLive?'live':isDone?'completed':''}" data-event-id="${m.event_id}" href="${href}" target="_blank">
+    html: `<a class="match ${isConfirmed?'live':isDone?'completed':''}" data-event-id="${m.event_id}" href="${href}" target="_blank">
       <div class="team">
         <span class="team-code ${aWin?'winner':''}">${m.team_a.code}</span>
         <span class="team-name">${m.team_a.name}</span>
@@ -360,8 +417,8 @@ function matchCard(m) {
           <span class="score-sep">${isDone||isLive?':':'vs'}</span>
           <span class="score-num ${bWin?'winner':''}">${isDone||isLive?bWins:''}</span>
         </div>
-        ${isLive?`<div class="card-kills">${buildKillsLine(m.event_id,m.team_a.code,m.team_b.code)}</div>`:''}
-        <div class="match-status ${isLive?'live':''}">${isLive?buildLiveStatus(m.event_id):isDone?'Final':boLabel}</div>
+        ${isConfirmed?`<div class="card-kills">${buildKillsLine(m.event_id,m.team_a.code,m.team_b.code)}</div>`:''}
+        <div class="match-status ${isConfirmed?'live':''}">${isConfirmed?buildLiveStatus(m.event_id):isDone?'Final':boLabel}</div>
         <div class="datetime">${confirmedLiveStart[m.event_id]?fmtStarted(confirmedLiveStart[m.event_id]):fmtDatetime(m.start_time)}</div>
       </div>
       <div class="team right">
@@ -407,16 +464,24 @@ async function load(){
       return;
     }
 
-    // Probe unstarted matches that are at or near their scheduled start before
-    // rendering so live state is known on the first paint. The +90 min buffer
-    // catches matches that go live well before their listed start time.
+    // Probe near-start matches in the background — don't block rendering.
+    // The +90 min lookahead catches early-starting matches. Probes run
+    // concurrently and call scheduleReload() if they detect a state change.
     const now = Date.now();
-    const candidates = matches.filter(m =>
-      !confirmedLiveEvents.has(m.event_id) &&
-      !confirmedFinishedEvents.has(m.event_id) &&
-      new Date(m.start_time).getTime() < now + 90 * 60000
-    );
-    if (candidates.length) await Promise.all(candidates.map(m => probeMatchLive(m.event_id)));
+    const candidates = matches.filter(m => {
+      if (confirmedLiveEvents.has(m.event_id)) return false;
+      if (new Date(m.start_time).getTime() >= now + 90 * 60000) return false;
+      // Include recently-finished events during the grace window for false-ending recovery
+      if (confirmedFinishedEvents.has(m.event_id)) {
+        return confirmedFinishedAt[m.event_id] &&
+          (now - confirmedFinishedAt[m.event_id]) < FINISHED_GRACE_MS;
+      }
+      return true;
+    });
+    // Fire probes in the background — don't await before rendering so load()
+    // completes on schedule. probeMatchLive calls scheduleReload() on any
+    // state change, which re-renders the board within 800ms.
+    if (candidates.length) Promise.all(candidates.map(m => probeMatchLive(m.event_id)));
 
     const live = [], upcoming = [], finished = [];
     for (const m of matches) {
@@ -446,6 +511,16 @@ async function load(){
 
 load();
 setInterval(load, 30000);
+// Probe confirmed live events every 10s independently of the full load cycle.
+// This catches map transitions and kill updates without waiting 30s.
+setInterval(() => {
+  const now = Date.now();
+  for (const eid of confirmedLiveEvents) probeMatchLive(eid);
+  // Also probe recently-finished events during the grace window
+  for (const [eid, finishedAt] of Object.entries(confirmedFinishedAt)) {
+    if ((now - finishedAt) < FINISHED_GRACE_MS) probeMatchLive(eid);
+  }
+}, 10000);
 </script>
 </body>
 </html>"""
@@ -510,17 +585,22 @@ document.getElementById('match-title').textContent = pageTitle;
 document.getElementById('match-series').textContent = `BO${bo}` + (league ? ` · ${league}` : '');
 
 let activeTabId = null;
+let userNavigatedTab = false; // true once the user manually clicks a tab
 let liveInterval = null;
+let pregameInterval = null; // slow poll used before the match goes live
+let notLiveStreakDetail = 0; // consecutive not-live polls on the match detail page
 let prevPlayerKills = {};
 let prevPlayerDeaths = {};
 let prevLiveMaps = new Set();
+let notifiedMapStarts = new Set(); // maps we've already fired the "started" toast for
 let prevInhibitors = {};
 
 function checkNotifications(data, isFirstLoad=false) {
   const nowLiveMaps = new Set(data.games.filter(g => g.live).map(g => g.number));
   if (!isFirstLoad) {
     for (const num of nowLiveMaps) {
-      if (!prevLiveMaps.has(num)) {
+      if (!notifiedMapStarts.has(num)) {
+        notifiedMapStarts.add(num);
         const g = data.games.find(g => g.number === num);
         const label = g?.teams?.map(t => t.code).join(' vs ') || '';
         showToast(`Map ${num} started${label ? ': '+label : ''}`, '#8b7aff', 6000);
@@ -602,6 +682,7 @@ function checkNotifications(data, isFirstLoad=false) {
 
 function setTab(id) {
   activeTabId = id;
+  userNavigatedTab = true;
   activateTab(id);
 }
 
@@ -612,7 +693,13 @@ function renderBoxScore(data) {
     : '';
   const prevTab = activeTabId;
   const liveMapId = data.games.find(g => g.live) ? `map${data.games.find(g => g.live).number}` : null;
-  const targetTab = prevTab || liveMapId || 'map1';
+  // Auto-advance to the live map only if the user hasn't manually picked a tab yet.
+  // Once they've navigated manually, respect their choice — they may be reviewing a
+  // previous map while the next one is live.
+  const targetTab = (liveMapId && !userNavigatedTab) ? liveMapId : (prevTab || liveMapId || 'map1');
+  // Always track the currently displayed tab so the next render doesn't fall back
+  // to map1 during a brief between-map gap when liveMapId temporarily goes null.
+  activeTabId = targetTab;
 
   let tabsHtml = '', contentsHtml = '';
   const gamesToShow = data.games.filter(g =>
@@ -647,7 +734,7 @@ function renderBoxScore(data) {
 
   const anyMapLive = data.games.some(g => g.live);
   const anyCompleted = data.games.some(g => g.state === 'completed');
-  const dot = (data.series_decided || anyCompleted) ? '🟣' : anyMapLive ? '🔵' : '🟢';
+  const dot = anyMapLive ? '🔵' : (data.series_decided || anyCompleted) ? '🟣' : '🟢';
   const liveGame = data.games.find(g => g.live);
   let killScore = '';
   if (anyMapLive && liveGame?.teams?.length >= 2) {
@@ -673,7 +760,10 @@ function renderBoxScore(data) {
         : '';
       inner = mapStart + kills + `<div class="game-teams">${g.teams.map(t => teamBox(t, statsAvailable)).join('')}</div>`;
     } else {
-      inner = `<div class="not-played">Not yet played</div>`;
+      // inProgress with no teams = between-maps data gap; show loading rather than "Not yet played"
+      inner = g.state === 'inProgress'
+        ? `<div class="not-played">Loading…</div>`
+        : `<div class="not-played">Not yet played</div>`;
     }
     contentsHtml += `<div class="tab-content${defaultActive?' active':''}" id="tab-${id}">${inner}</div>`;
   });
@@ -724,7 +814,28 @@ async function fetchBoxScore() {
     if (!res.ok) throw new Error(data.detail || 'API error');
     renderBoxScore(data);
     checkNotifications(data);
-    if (!data.live && liveInterval) { clearInterval(liveInterval); liveInterval = null; }
+    if (data.live) {
+      notLiveStreakDetail = 0;
+      // Upgrade from slow polling to live polling
+      if (pregameInterval) { clearInterval(pregameInterval); pregameInterval = null; }
+      if (!liveInterval) liveInterval = setInterval(fetchBoxScore, 2000);
+    } else {
+      notLiveStreakDetail++;
+      // Only stop live polling when the series is definitively over.
+      // prevMapNowDone is NOT a safe stop signal — between maps the previous
+      // map shows completed but the next map hasn't started yet.
+      if (data.series_decided && liveInterval) {
+        clearInterval(liveInterval); liveInterval = null;
+      }
+      // If live polling stopped but the series isn't over (e.g. between maps),
+      // fall back to slow polling so we pick up the next map when it starts.
+      if (!liveInterval && !data.series_decided && !pregameInterval) {
+        pregameInterval = setInterval(fetchBoxScore, 15000);
+      }
+      if (data.series_decided && pregameInterval) {
+        clearInterval(pregameInterval); pregameInterval = null;
+      }
+    }
   } catch(e) {
     document.getElementById('match-refresh-ts').textContent = 'Refresh failed';
   }
@@ -741,7 +852,12 @@ async function fetchBoxScore() {
     }
     renderBoxScore(data);
     checkNotifications(data, true);
-    if (data.live) liveInterval = setInterval(fetchBoxScore, 10000);
+    if (data.live) {
+      liveInterval = setInterval(fetchBoxScore, 2000);
+    } else if (!data.series_decided) {
+      // Match hasn't started yet — poll every 15s to detect when it goes live
+      pregameInterval = setInterval(fetchBoxScore, 15000);
+    }
   } catch(e) {
     document.getElementById('match-body').innerHTML = `<div class="error-box">Failed to load: ${e.message}</div>`;
   }
