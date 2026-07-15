@@ -385,10 +385,6 @@ async function probeMatchLive(eventId) {
 }
 
 function matchCard(m) {
-  // isLive: section placement — true if schedule API or probe says inProgress
-  const isLive = !confirmedFinishedEvents.has(m.event_id) && (m.state==='inProgress' || confirmedLiveEvents.has(m.event_id));
-  // isConfirmed: probe-verified live — drives LIVE badge, kills, border glow
-  const isConfirmed = !confirmedFinishedEvents.has(m.event_id) && confirmedLiveEvents.has(m.event_id);
   const aOutcomeWin = m.team_a.outcome === 'win';
   const bOutcomeWin = m.team_b.outcome === 'win';
   const winsNeeded = Math.ceil(m.best_of / 2);
@@ -397,7 +393,18 @@ function matchCard(m) {
   const bWins = confirmedSeriesWins[m.event_id]?.[m.team_b.code] ?? m.team_b.wins;
   const hasWins = aWins >= winsNeeded || bWins >= winsNeeded ||
     (m.best_of === 1 && (aOutcomeWin || bOutcomeWin));
-  const isDone = confirmedFinishedEvents.has(m.event_id) || (!isLive && hasWins);
+  // Riot's outcome field is set at match completion and is more reliable than
+  // state (which lags). Trust it immediately to skip the slow probe cycle,
+  // unless the probe has explicitly confirmed this event is currently live.
+  const probeConfirmedLive = confirmedLiveEvents.has(m.event_id);
+  const outcomeDone = !probeConfirmedLive && hasWins && (aOutcomeWin || bOutcomeWin);
+  // isLive: section placement — true if schedule API or probe says inProgress,
+  // but suppressed when outcome already signals the series is over.
+  const isLive = !confirmedFinishedEvents.has(m.event_id) && !outcomeDone &&
+    (m.state === 'inProgress' || probeConfirmedLive);
+  // isConfirmed: probe-verified live — drives LIVE badge, kills, border glow
+  const isConfirmed = probeConfirmedLive && !confirmedFinishedEvents.has(m.event_id);
+  const isDone = confirmedFinishedEvents.has(m.event_id) || outcomeDone || (!isLive && hasWins);
   const aWin = isDone && (aWins > bWins || (aWins === bWins && aOutcomeWin));
   const bWin = isDone && (bWins > aWins || (aWins === bWins && bOutcomeWin));
   const boLabel = `BO${m.best_of}`;
