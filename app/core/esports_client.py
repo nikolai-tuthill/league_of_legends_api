@@ -38,7 +38,6 @@ LEAGUES: dict[str, str] = {
     "MSI":             "98767991325878492",
     "Worlds":          "98767975604431411",
     "Esports World Cup": "116838530616006090",
-    "KeSPA Cup":       "116929044967296666",
 }
 
 ROLE_ORDER: dict[str, int] = {
