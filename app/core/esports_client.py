@@ -18,8 +18,13 @@ _schedule_lock = asyncio.Lock()
 
 # Box-score cache: prevents concurrent probes for the same event (e.g. multiple
 # browser tabs) from each firing independent Riot API sweeps.
-# Live games use a short TTL (3s) to stay current; completed series use 60s.
+# Live games use a short TTL (5s) to stay current; completed series use 60s.
+# The TTL is intentionally longer than the 2s poll interval so a slow fetch
+# (which can take 3-5s) has time to complete and be served from cache.
 _boxscore_cache: dict[str, dict] = {}  # event_id -> {"result": ..., "expires": float}
+# Per-event locks: if a fetch is already in flight, subsequent requests wait
+# for it rather than starting their own independent Riot API sweep.
+_boxscore_locks: dict[str, asyncio.Lock] = {}
 
 LEAGUES: dict[str, str] = {
     "LCS":             "98767991299243165",
@@ -530,13 +535,23 @@ async def _get_today_matches_inner() -> list[dict]:
 
 async def get_box_score(event_id: str) -> dict:
     import time as _time
+    # Fast path: return cached result if still fresh.
     cached = _boxscore_cache.get(event_id)
     if cached and _time.monotonic() < cached["expires"]:
         return cached["result"]
-    result = await _get_box_score_inner(event_id)
-    ttl = 3 if result.get("live") else 60
-    _boxscore_cache[event_id] = {"result": result, "expires": _time.monotonic() + ttl}
-    return result
+    # Acquire a per-event lock so concurrent requests (multiple tabs, rapid polls)
+    # wait for the one in-flight fetch rather than each starting their own.
+    if event_id not in _boxscore_locks:
+        _boxscore_locks[event_id] = asyncio.Lock()
+    async with _boxscore_locks[event_id]:
+        # Re-check cache after acquiring lock — another waiter may have just populated it.
+        cached = _boxscore_cache.get(event_id)
+        if cached and _time.monotonic() < cached["expires"]:
+            return cached["result"]
+        result = await _get_box_score_inner(event_id)
+        ttl = 5 if result.get("live") else 60
+        _boxscore_cache[event_id] = {"result": result, "expires": _time.monotonic() + ttl}
+        return result
 
 
 async def _get_box_score_inner(event_id: str) -> dict:
