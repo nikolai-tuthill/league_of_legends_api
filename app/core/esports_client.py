@@ -80,8 +80,18 @@ async def _get_window(game_id: str, starting_time: str | None = None) -> dict:
             if r.status_code in (429, 500, 502, 503, 504):
                 await asyncio.sleep(2 ** attempt)
                 continue
+            # 400 from the livestats feed means the requested timestamp is past
+            # the game's end. This is definitive — retrying won't help.
+            if r.status_code == 400:
+                raise httpx.HTTPStatusError("400", request=r.request, response=r)
             r.raise_for_status()
             return r.json()
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 400:
+                raise
+            last_exc = e
+            if attempt < 2:
+                await asyncio.sleep(2 ** attempt)
         except Exception as e:
             last_exc = e
             if attempt < 2:
