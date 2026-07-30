@@ -70,7 +70,11 @@ async def _get(url: str, params: dict | None = None) -> dict:
     raise last_exc or RuntimeError("request failed")
 
 
-async def _get_window(game_id: str, starting_time: str | None = None) -> dict:
+async def _get_window(
+    game_id: str,
+    starting_time: str | None = None,
+    fast_fail_on_400: bool = False,
+) -> dict:
     params = {"startingTime": starting_time} if starting_time else {}
     last_exc: Exception | None = None
     for attempt in range(3):
@@ -81,13 +85,15 @@ async def _get_window(game_id: str, starting_time: str | None = None) -> dict:
                 await asyncio.sleep(2 ** attempt)
                 continue
             # 400 from the livestats feed means the requested timestamp is past
-            # the game's end. This is definitive — retrying won't help.
-            if r.status_code == 400:
+            # the game's end. When fast_fail_on_400 is set (anchor seeks only),
+            # don't retry — the result is definitive. For live lookbacks the 400
+            # may be transient, so fall through and retry normally.
+            if r.status_code == 400 and fast_fail_on_400:
                 raise httpx.HTTPStatusError("400", request=r.request, response=r)
             r.raise_for_status()
             return r.json()
         except httpx.HTTPStatusError as e:
-            if e.response.status_code == 400:
+            if e.response.status_code == 400 and fast_fail_on_400:
                 raise
             last_exc = e
             if attempt < 2:
@@ -232,7 +238,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                     for offset_min in [60, 45, 35, 25]:
                         try:
                             end_time = (dt + timedelta(minutes=offset_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
-                            seek_window = await _get_window(game_id, end_time)
+                            seek_window = await _get_window(game_id, end_time, fast_fail_on_400=True)
                             seek_frames = seek_window.get("frames", [])
                             if not seek_frames:
                                 continue
@@ -309,7 +315,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                     for offset_min in [60, 45, 35, 25]:
                         try:
                             end_time = (dt + timedelta(minutes=offset_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
-                            seek_window = await _get_window(game_id, end_time)
+                            seek_window = await _get_window(game_id, end_time, fast_fail_on_400=True)
                             seek_frames = seek_window.get("frames", [])
                             if not seek_frames:
                                 continue
