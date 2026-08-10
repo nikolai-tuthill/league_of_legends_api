@@ -388,9 +388,11 @@ function matchCard(m) {
   const aOutcomeWin = m.team_a.outcome === 'win';
   const bOutcomeWin = m.team_b.outcome === 'win';
   const winsNeeded = Math.ceil(m.best_of / 2);
-  // Prefer box-score-derived wins (updated faster) over schedule API wins
-  const aWins = confirmedSeriesWins[m.event_id]?.[m.team_a.code] ?? m.team_a.wins;
-  const bWins = confirmedSeriesWins[m.event_id]?.[m.team_b.code] ?? m.team_b.wins;
+  // When we have box-score-derived wins, use them exclusively (including 0 for
+  // teams not in the dict) so Riot's unreliable gameWins field can't bleed in.
+  const csw = confirmedSeriesWins[m.event_id];
+  const aWins = csw ? (csw[m.team_a.code] ?? 0) : m.team_a.wins;
+  const bWins = csw ? (csw[m.team_b.code] ?? 0) : m.team_b.wins;
   const hasWins = aWins >= winsNeeded || bWins >= winsNeeded ||
     (m.best_of === 1 && (aOutcomeWin || bOutcomeWin));
   // Riot's outcome field is set at match completion and is more reliable than
