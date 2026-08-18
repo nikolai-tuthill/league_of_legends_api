@@ -26,6 +26,12 @@ _boxscore_cache: dict[str, dict] = {}  # event_id -> {"result": ..., "expires": 
 # for it rather than starting their own independent Riot API sweep.
 _boxscore_locks: dict[str, asyncio.Lock] = {}
 
+# Best live frames seen per game: keyed by game_id, stores the frames with the
+# highest total kills observed during live polling. Used as a floor in anchor
+# seeks so a post-game seek against an expiring feed can't return worse data
+# than what we captured while the game was live.
+_best_frames_seen: dict[str, list] = {}  # game_id -> frames
+
 LEAGUES: dict[str, str] = {
     "LCS":             "98767991299243165",
     "LEC":             "98767991302996019",
@@ -213,6 +219,24 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                     final_frames = recent_frames
                     found_live_frames = True
                     _live_lookback_cache[game_id] = lookback_sec
+                    # Persist the best frames we've seen so anchor seeks after
+                    # game end have a floor that beats feed wrap-around data.
+                    last_live = recent_frames[-1]
+                    live_kills = (
+                        last_live.get("blueTeam", {}).get("totalKills", 0)
+                        + last_live.get("redTeam", {}).get("totalKills", 0)
+                    )
+                    prev_best = _best_frames_seen.get(game_id)
+                    if prev_best:
+                        prev_last = prev_best[-1]
+                        prev_kills = (
+                            prev_last.get("blueTeam", {}).get("totalKills", 0)
+                            + prev_last.get("redTeam", {}).get("totalKills", 0)
+                        )
+                    else:
+                        prev_kills = -1
+                    if live_kills > prev_kills:
+                        _best_frames_seen[game_id] = recent_frames
                     break
             except Exception:
                 continue
@@ -259,6 +283,19 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                                 final_frames = seek_frames
                         except Exception:
                             continue
+                    # Use best frames seen during live polling as a floor —
+                    # they were captured before the feed expired so they
+                    # always beat wrap-around or mid-game seek results.
+                    cached_best = _best_frames_seen.get(game_id)
+                    if cached_best:
+                        cached_last = cached_best[-1]
+                        cached_kills = (
+                            cached_last.get("blueTeam", {}).get("totalKills", 0)
+                            + cached_last.get("redTeam", {}).get("totalKills", 0)
+                        )
+                        if cached_kills > best_seek_kills:
+                            best_seek_kills = cached_kills
+                            final_frames = cached_best
                     if best_seek_kills > 0:
                         anchor_found_frames = True
                 except Exception:
