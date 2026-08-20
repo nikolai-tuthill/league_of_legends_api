@@ -266,7 +266,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                     # offsets past game end, causing a smaller offset with
                     # mid-game data to win incorrectly.
                     best_seek_kills = -1
-                    for offset_min in [60, 50, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 22, 20]:
+                    for offset_min in [70, 65, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 22, 20]:
                         try:
                             end_time = (dt + timedelta(minutes=offset_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
                             seek_window = await _get_window(game_id, end_time, fast_fail_on_400=True)
@@ -356,7 +356,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                     dt = dt.replace(second=(dt.second // 10) * 10, microsecond=0)
                     # Try all offsets and keep the one with the most kills.
                     best_seek_kills = -1
-                    for offset_min in [60, 50, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 22, 20]:
+                    for offset_min in [70, 65, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 22, 20]:
                         try:
                             end_time = (dt + timedelta(minutes=offset_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
                             seek_window = await _get_window(game_id, end_time, fast_fail_on_400=True)
