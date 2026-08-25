@@ -266,6 +266,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                     # offsets past game end, causing a smaller offset with
                     # mid-game data to win incorrectly.
                     best_seek_kills = -1
+                    best_seek_finished = False
                     for offset_min in [70, 65, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 22, 20]:
                         try:
                             end_time = (dt + timedelta(minutes=offset_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -280,6 +281,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                             )
                             if total_kills > best_seek_kills:
                                 best_seek_kills = total_kills
+                                best_seek_finished = last_seek.get("gameState", "") == "finished"
                                 final_frames = seek_frames
                         except Exception:
                             continue
@@ -295,8 +297,13 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                         )
                         if cached_kills > best_seek_kills:
                             best_seek_kills = cached_kills
+                            best_seek_finished = cached_last.get("gameState", "") == "finished"
                             final_frames = cached_best
-                    if best_seek_kills > 0:
+                    # Only declare the game finished when the seek result
+                    # explicitly says "finished". An "in_game" result means
+                    # the feed is lagged but the game is still live — don't
+                    # call it over just because live lookbacks timed out.
+                    if best_seek_kills > 0 and best_seek_finished:
                         anchor_found_frames = True
                 except Exception:
                     pass
