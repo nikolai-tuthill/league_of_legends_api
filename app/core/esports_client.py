@@ -266,7 +266,9 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                     # offsets past game end, causing a smaller offset with
                     # mid-game data to win incorrectly.
                     best_seek_kills = -1
+                    best_seek_gold = -1
                     best_seek_finished = False
+                    feed_frozen = False  # identical kills+gold at two offsets = feed stopped
                     for offset_min in [70, 65, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49, 48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 22, 20]:
                         try:
                             end_time = (dt + timedelta(minutes=offset_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -279,10 +281,22 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                                 last_seek.get("blueTeam", {}).get("totalKills", 0)
                                 + last_seek.get("redTeam", {}).get("totalKills", 0)
                             )
+                            total_gold = (
+                                last_seek.get("blueTeam", {}).get("totalGold", 0)
+                                + last_seek.get("redTeam", {}).get("totalGold", 0)
+                            )
                             if total_kills > best_seek_kills:
                                 best_seek_kills = total_kills
+                                best_seek_gold = total_gold
                                 best_seek_finished = last_seek.get("gameState", "") == "finished"
                                 final_frames = seek_frames
+                            elif (total_kills == best_seek_kills and
+                                  total_gold == best_seek_gold and
+                                  total_kills > 0):
+                                # Same kills AND gold at two different offsets:
+                                # gold changes every second in LoL so this can
+                                # only happen when the feed froze at game end.
+                                feed_frozen = True
                         except Exception:
                             continue
                     # Use best frames seen during live polling as a floor —
@@ -297,13 +311,16 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
                         )
                         if cached_kills > best_seek_kills:
                             best_seek_kills = cached_kills
+                            best_seek_gold = (
+                                cached_last.get("blueTeam", {}).get("totalGold", 0)
+                                + cached_last.get("redTeam", {}).get("totalGold", 0)
+                            )
                             best_seek_finished = cached_last.get("gameState", "") == "finished"
                             final_frames = cached_best
-                    # Only declare the game finished when the seek result
-                    # explicitly says "finished". An "in_game" result means
-                    # the feed is lagged but the game is still live — don't
-                    # call it over just because live lookbacks timed out.
-                    if best_seek_kills > 0 and best_seek_finished:
+                    # Declare finished when: seek explicitly says "finished",
+                    # OR the feed is frozen (identical kills+gold at two offsets
+                    # with stuck in_game state — Riot pipeline bug).
+                    if best_seek_kills > 0 and (best_seek_finished or feed_frozen):
                         anchor_found_frames = True
                 except Exception:
                     pass
