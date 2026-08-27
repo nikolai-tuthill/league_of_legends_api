@@ -671,8 +671,17 @@ async def _get_box_score_inner(event_id: str) -> dict:
         except Exception:
             pass
 
+    games_sorted = sorted(match.get("games", []), key=lambda g: g.get("number", 0))
+    # Build a set of game numbers whose successor is already inProgress.
+    # If game N+1 is live, game N must be complete — use this to skip the
+    # live lookback path and go straight to anchor seeks with winner detection.
+    successor_live_numbers: set[int] = set()
+    for i, g in enumerate(games_sorted):
+        if i + 1 < len(games_sorted) and games_sorted[i + 1].get("state") == "inProgress":
+            successor_live_numbers.add(g.get("number", 0))
+
     games_out = []
-    for game in sorted(match.get("games", []), key=lambda g: g.get("number", 0)):
+    for game in games_sorted:
         number = game.get("number", 0)
         state = game.get("state", "unstarted")
 
@@ -695,7 +704,9 @@ async def _get_box_score_inner(event_id: str) -> dict:
             # getEventDetails even when the game is live. Treat as live and
             # let _get_game_stats confirm via the livestats feed; if it
             # returns no players the game truly hasn't started.
-            is_live = state in ("inProgress", "unstarted")
+            # Exception: if the next game is already inProgress, this game
+            # must be finished — skip live lookbacks and anchor-seek directly.
+            is_live = state in ("inProgress", "unstarted") and number not in successor_live_numbers
             teams_out, game_start_ts, detected_game_state = await _get_game_stats(game_id, teams_by_id, is_live=is_live, ref_ts=ref_ts)
             all_players = [p for team in teams_out for p in team.get("players", [])]
             if state == "unstarted" and not all_players:
