@@ -488,7 +488,7 @@ _FUZZY_TOKENS: dict[str, list[str]] = {
     "EMEA Masters":      ["emea", "master"],
     "First Stand":       ["first", "stand"],
     "Esports World Cup": ["esports", "world", "cup"],
-    "WSCI":              ["wsci"],
+    "WSCI":              ["world", "star", "challengers"],
 }
 
 
