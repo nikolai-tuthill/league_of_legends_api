@@ -150,7 +150,8 @@ def _aggregate_players(games: list[dict]) -> list[dict]:
 
 
 async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False,
-                          ref_ts: str | None = None) -> tuple[list[dict], str, str]:
+                          ref_ts: str | None = None,
+                          skip_now_lookbacks: bool = False) -> tuple[list[dict], str, str]:
     """
     Fetch player stats from the livestats window endpoint.
     For live games: use latest frames (no startingTime).
@@ -342,34 +343,39 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
     else:
         _live_lookback_cache.pop(game_id, None)
         final_frames = frames
-        # For recently completed games, try the same now-based lookbacks used for
-        # live games first. This avoids a kill-count regression when the game state
-        # flips to completed: the live feed was fetched at now-Ns and showed the
-        # correct final state; repeating that lookup immediately after completion
-        # returns the same frames. For older games all lookbacks return empty and
-        # we fall through to the anchor-based seek.
-        now = datetime.now(timezone.utc)
-        now_rounded = now.replace(second=(now.second // 10) * 10, microsecond=0)
         found_recent = False
-        for lookback_sec in [90, 150, 240, 360, 600, 900]:
-            try:
-                recent_ts = now_rounded - timedelta(seconds=lookback_sec)
-                recent_window = await _get_window(
-                    game_id, recent_ts.strftime("%Y-%m-%dT%H:%M:%SZ")
-                )
-                recent_frames = recent_window.get("frames", [])
-                if recent_frames:
-                    last = recent_frames[-1]
-                    total = (
-                        last.get("blueTeam", {}).get("totalKills", 0)
-                        + last.get("redTeam", {}).get("totalKills", 0)
+        # When the caller knows this game is finished because its successor is live,
+        # skip now-based lookbacks entirely. Those timestamps fall during the successor
+        # game, and Riot's feed serves the active game's frames for any game ID in the
+        # same series — so the lookbacks would return the wrong game's data.
+        if not skip_now_lookbacks:
+            # For recently completed games, try the same now-based lookbacks used for
+            # live games first. This avoids a kill-count regression when the game state
+            # flips to completed: the live feed was fetched at now-Ns and showed the
+            # correct final state; repeating that lookup immediately after completion
+            # returns the same frames. For older games all lookbacks return empty and
+            # we fall through to the anchor-based seek.
+            now = datetime.now(timezone.utc)
+            now_rounded = now.replace(second=(now.second // 10) * 10, microsecond=0)
+            for lookback_sec in [90, 150, 240, 360, 600, 900]:
+                try:
+                    recent_ts = now_rounded - timedelta(seconds=lookback_sec)
+                    recent_window = await _get_window(
+                        game_id, recent_ts.strftime("%Y-%m-%dT%H:%M:%SZ")
                     )
-                    if total > 0:
-                        final_frames = recent_frames
-                        found_recent = True
-                    break  # First non-empty lookback is the most recent; stop here
-            except Exception:
-                continue
+                    recent_frames = recent_window.get("frames", [])
+                    if recent_frames:
+                        last = recent_frames[-1]
+                        total = (
+                            last.get("blueTeam", {}).get("totalKills", 0)
+                            + last.get("redTeam", {}).get("totalKills", 0)
+                        )
+                        if total > 0:
+                            final_frames = recent_frames
+                            found_recent = True
+                        break  # First non-empty lookback is the most recent; stop here
+                except Exception:
+                    continue
 
         if not found_recent:
             # Anchor: prefer first-frame timestamp; fall back to caller-supplied estimate
@@ -715,7 +721,15 @@ async def _get_box_score_inner(event_id: str) -> dict:
             # Exception: if the next game is already inProgress, this game
             # must be finished — skip live lookbacks and anchor-seek directly.
             is_live = state in ("inProgress", "unstarted") and number not in successor_live_numbers
-            teams_out, game_start_ts, detected_game_state = await _get_game_stats(game_id, teams_by_id, is_live=is_live, ref_ts=ref_ts)
+            # When the successor game is live we know this game is done, so skip
+            # now-based lookbacks in _get_game_stats — they would return the next
+            # game's frames because Riot's feed serves the currently active game
+            # for any game ID in the same series at recent timestamps.
+            skip_now_lb = number in successor_live_numbers
+            teams_out, game_start_ts, detected_game_state = await _get_game_stats(
+                game_id, teams_by_id, is_live=is_live, ref_ts=ref_ts,
+                skip_now_lookbacks=skip_now_lb,
+            )
             all_players = [p for team in teams_out for p in team.get("players", [])]
             if state == "unstarted" and not all_players:
                 games_out.append({"number": number, "state": "unstarted", "teams": []})
