@@ -50,6 +50,7 @@ LEAGUES: dict[str, str] = {
     "Worlds":          "98767975604431411",
     "Esports World Cup": "116838530616006090",
     "WSCI":            "",
+    "Demacia Cup":     "",
 }
 
 ROLE_ORDER: dict[str, int] = {
@@ -495,6 +496,7 @@ _FUZZY_TOKENS: dict[str, list[str]] = {
     "First Stand":       ["first", "stand"],
     "Esports World Cup": ["esports", "world", "cup"],
     "WSCI":              ["world", "star", "challengers"],
+    "Demacia Cup":       ["demacia"],
 }
 
 
