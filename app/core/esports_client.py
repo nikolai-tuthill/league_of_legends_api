@@ -192,7 +192,7 @@ async def _get_game_stats(game_id: str, teams_by_id: dict, is_live: bool = False
         now_rounded = now.replace(second=(now.second // 10) * 10, microsecond=0)
         found_live_frames = False
         cached_offset = _live_lookback_cache.get(game_id)
-        sweep = [90, 150, 240, 360]
+        sweep = [90, 150, 240, 360, 480, 600, 720, 900]
         candidates = ([cached_offset] + sweep) if cached_offset is not None else sweep
         for lookback_sec in candidates:
             try:
